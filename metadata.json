@@ -1,0 +1,6 @@
+{
+  "name": "SnapKos",
+  "description": "Asisten manajemen keuangan harian dan analisis struk belanja cerdas untuk anak kos dan masyarakat umum.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
