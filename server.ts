@@ -5,11 +5,12 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { formatRupiah, sanitizeAiAnalysisResponse } from './src/utils/expenseMath.ts';
+import { formatRupiah, sanitizeAiAnalysisResponse, sanitizeFinancialChatContext } from './src/utils/expenseMath.ts';
 import {
   decodeJwtSegment,
   isAllowedMimeType,
   validateFirebaseTokenClaims,
+  sanitizeChatHistory,
   type VerifiedFirebaseClaims,
 } from './src/utils/securityHelpers.ts';
 import type { FinancialChatContext } from './src/types/expense.ts';
@@ -92,6 +93,8 @@ interface AuthenticatedRequest extends Request {
 
 function createUserRateLimiter(limit: number, windowMs: number) {
   const buckets = new Map<string, { count: number; resetAt: number }>();
+  const maxBuckets = 10_000;
+  let requestCount = 0;
 
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     const uid = req.authUser?.uid;
@@ -100,17 +103,25 @@ function createUserRateLimiter(limit: number, windowMs: number) {
     }
 
     const now = Date.now();
+    requestCount += 1;
+    if (requestCount % 256 === 0 || (!buckets.has(uid) && buckets.size >= maxBuckets)) {
+      for (const [key, value] of buckets) {
+        if (value.resetAt <= now) buckets.delete(key);
+      }
+    }
+
+    if (!buckets.has(uid) && buckets.size >= maxBuckets) {
+      res.setHeader('Retry-After', '60');
+      return res.status(503).json({
+        error: 'Layanan sedang menerima banyak sesi. Coba lagi sebentar lagi.',
+      });
+    }
+
     const bucket = buckets.get(uid);
     if (!bucket || bucket.resetAt <= now) {
       buckets.set(uid, { count: 1, resetAt: now + windowMs });
     } else {
       bucket.count += 1;
-    }
-
-    if (buckets.size > 5000) {
-      for (const [key, value] of buckets) {
-        if (value.resetAt <= now) buckets.delete(key);
-      }
     }
 
     const current = buckets.get(uid)!;
@@ -266,7 +277,10 @@ async function startServer() {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
-  app.use(express.json({ limit: '9mb' }));
+  app.use((req, res, next) => {
+    const limit = req.path === '/api/analyze' ? '9mb' : '128kb';
+    return express.json({ limit })(req, res, next);
+  });
 
   app.post('/api/analyze', requireFirebaseAuth, analyzeRateLimiter, async (req: AuthenticatedRequest, res) => {
     try {
@@ -450,7 +464,7 @@ async function startServer() {
         });
       }
 
-      const ctx = financialContext;
+      const ctx = sanitizeFinancialChatContext(financialContext);
       const categorySummaryText =
         ctx && Array.isArray(ctx.categoryTotals) && ctx.categoryTotals.length > 0
           ? ctx.categoryTotals
@@ -516,22 +530,11 @@ Gaya Bicara & Aturan Menjawab:
 3. Kalau saldo & pemasukan masih Rp 0, ajak dengan santai untuk isi "+ Tambah Uang Masuk" dan tambah tagihan prioritas seperti bayar kos atau token listrik biar kamu bisa hitungkan strateginya.
 4. Ringkas, gampang dibaca (maksimal 3-4 paragraf pendek atau poin pakai simbol •), JANGAN pakai format markdown seperti **, *, atau #.`;
 
-      const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
-      if (Array.isArray(history)) {
-        for (const turn of history.slice(-8)) {
-          if (
-            turn &&
-            (turn.role === 'user' || turn.role === 'model') &&
-            typeof turn.text === 'string' &&
-            turn.text.trim().length > 0
-          ) {
-            contents.push({
-              role: turn.role,
-              parts: [{ text: turn.text.trim().slice(0, 2000) }],
-            });
-          }
-        }
-      }
+      const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> =
+        sanitizeChatHistory(history).map((turn) => ({
+          role: turn.role,
+          parts: [{ text: turn.text }],
+        }));
       contents.push({
         role: 'user',
         parts: [{ text: trimmedMessage }],

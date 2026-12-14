@@ -397,6 +397,72 @@ export function buildFinancialChatContext(
   };
 }
 
+const CHAT_CONTEXT_MAX_AMOUNT = 1_000_000_000;
+
+function boundedChatNumber(value: unknown, allowNegative = false): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  const minimum = allowNegative ? -CHAT_CONTEXT_MAX_AMOUNT : 0;
+  return Math.min(CHAT_CONTEXT_MAX_AMOUNT, Math.max(minimum, Math.round(value)));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Treat browser-supplied financial context as untrusted input.
+ * The API does not use this payload for persistence or authorization.
+ */
+export function sanitizeFinancialChatContext(raw: unknown): FinancialChatContext | undefined {
+  if (!isRecord(raw)) return undefined;
+
+  const validCategory = (value: unknown): ExpenseCategory =>
+    typeof value === 'string' && EXPENSE_CATEGORIES.includes(value as ExpenseCategory)
+      ? (value as ExpenseCategory)
+      : 'Lainnya';
+
+  const recentImpulsiveItems = Array.isArray(raw.recentImpulsiveItems)
+    ? raw.recentImpulsiveItems.slice(0, 6).filter(isRecord).map((item) => ({
+        name: typeof item.name === 'string' ? item.name.trim().slice(0, 80) : 'Item pengeluaran',
+        totalPrice: boundedChatNumber(item.totalPrice),
+        category: validCategory(item.category),
+      }))
+    : [];
+
+  const categoryTotals = Array.isArray(raw.categoryTotals)
+    ? raw.categoryTotals.slice(0, 6).filter(isRecord).map((item) => ({
+        category: validCategory(item.category),
+        amount: boundedChatNumber(item.amount),
+        percentage: Math.min(100, boundedChatNumber(item.percentage)),
+      }))
+    : [];
+
+  const upcomingPriorities = Array.isArray(raw.upcomingPriorities)
+    ? raw.upcomingPriorities.slice(0, 6).filter(isRecord).map((item) => ({
+        title: typeof item.title === 'string' ? item.title.trim().slice(0, 80) : 'Tagihan',
+        amount: boundedChatNumber(item.amount),
+        dueDate:
+          typeof item.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.dueDate)
+            ? item.dueDate
+            : 'Tanggal tidak tersedia',
+        daysLeft: Math.min(365, Math.max(-365, boundedChatNumber(item.daysLeft, true))),
+        statusLabel: typeof item.statusLabel === 'string' ? item.statusLabel.slice(0, 30) : 'Status tidak tersedia',
+      }))
+    : [];
+
+  return {
+    currentBalance: boundedChatNumber(raw.currentBalance, true),
+    totalIncome: boundedChatNumber(raw.totalIncome),
+    totalExpense: boundedChatNumber(raw.totalExpense),
+    balancePercentOfIncome: Math.min(100, boundedChatNumber(raw.balancePercentOfIncome)),
+    isLowBalance: raw.isLowBalance === true,
+    recentImpulsiveItems,
+    categoryTotals,
+    upcomingPriorities,
+    recordCount: Math.min(10000, boundedChatNumber(raw.recordCount)),
+  };
+}
+
 export interface SanitizedAiPayload {
   title: string;
   merchantName?: string;

@@ -72,3 +72,36 @@ export function isSafeHttpsUrl(rawUrl: string | undefined | null): boolean {
     return false;
   }
 }
+
+
+export interface SanitizedChatTurn {
+  role: 'user' | 'model';
+  text: string;
+}
+
+/**
+ * Bound untrusted chat history before it is forwarded to the model.
+ * Keeps at most eight turns and 8,000 characters in total.
+ */
+export function sanitizeChatHistory(raw: unknown): SanitizedChatTurn[] {
+  if (!Array.isArray(raw)) return [];
+
+  const turns: SanitizedChatTurn[] = [];
+  let remainingChars = 8000;
+
+  for (const entry of raw.slice(-8)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const turn = entry as Record<string, unknown>;
+    if (turn.role !== 'user' && turn.role !== 'model') continue;
+    if (typeof turn.text !== 'string') continue;
+
+    const text = turn.text.trim();
+    if (!text || remainingChars <= 0) continue;
+
+    const boundedText = text.slice(0, Math.min(2000, remainingChars));
+    turns.push({ role: turn.role, text: boundedText });
+    remainingChars -= boundedText.length;
+  }
+
+  return turns;
+}
