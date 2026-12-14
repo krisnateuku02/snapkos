@@ -12,6 +12,7 @@ import {
   getDoc,
   serverTimestamp,
   setDoc,
+  updateDoc,
 } from 'firebase/firestore';
 
 let testEnv: RulesTestEnvironment;
@@ -87,6 +88,87 @@ test('Firestore rules isolate each user and enforce valid income writes', async 
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   }));
+});
+
+
+test('records, priorities, and chat documents are isolated and validated', async () => {
+  const userA = testEnv.authenticatedContext('userA_123', {
+    email_verified: true,
+  }).firestore();
+  const userB = testEnv.authenticatedContext('userB_456', {
+    email_verified: true,
+  }).firestore();
+
+  const recordRef = doc(userA, 'users/userA_123/records/rec_1');
+  await assertSucceeds(setDoc(recordRef, {
+    id: 'rec_1',
+    ownerId: 'userA_123',
+    title: 'Belanja kebutuhan',
+    sourceType: 'text_note',
+    summaryMessage: 'Catatan pengeluaran.',
+    items: [{
+      id: 'item_1',
+      name: 'Beras',
+      quantity: 1,
+      unitPrice: 50000,
+      totalPrice: 50000,
+      category: 'Kebutuhan Pokok',
+      isImpulsive: false,
+    }],
+    tips: [],
+    totalExpense: 50000,
+    impulsiveTotal: 0,
+    potentialMonthlySavings: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(getDoc(doc(userB, 'users/userA_123/records/rec_1')));
+
+  const priorityRef = doc(userA, 'users/userA_123/priorities/prio_1');
+  await assertSucceeds(setDoc(priorityRef, {
+    id: 'prio_1',
+    ownerId: 'userA_123',
+    title: 'Bayar kos',
+    amount: 750000,
+    dueDate: '2026-12-20',
+    reminderDaysBefore: 3,
+    category: 'Kebutuhan Pokok',
+    isPaid: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(userA, 'users/userA_123/priorities/prio_too_high'), {
+    id: 'prio_too_high',
+    ownerId: 'userA_123',
+    title: 'Nominal tidak wajar',
+    amount: 1000000001,
+    dueDate: '2026-12-20',
+    reminderDaysBefore: 3,
+    category: 'Kebutuhan Pokok',
+    isPaid: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(getDoc(doc(userB, 'users/userA_123/priorities/prio_1')));
+
+  await assertSucceeds(updateDoc(priorityRef, {
+    isPaid: true,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(priorityRef, {
+    ownerId: 'userB_456',
+    updatedAt: serverTimestamp(),
+  }));
+
+  const chatRef = doc(userA, 'users/userA_123/chats/chat_1');
+  await assertSucceeds(setDoc(chatRef, {
+    id: 'chat_1',
+    ownerId: 'userA_123',
+    role: 'user',
+    text: 'Bagaimana cara mengatur uang bulanan?',
+    createdAt: serverTimestamp(),
+  }));
+  await assertFails(getDoc(doc(userB, 'users/userA_123/chats/chat_1')));
 });
 
 test('unauthenticated clients cannot read or write user data', async () => {
