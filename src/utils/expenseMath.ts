@@ -442,7 +442,7 @@ export function sanitizeFinancialChatContext(raw: unknown): FinancialChatContext
         title: typeof item.title === 'string' ? item.title.trim().slice(0, 80) : 'Tagihan',
         amount: boundedChatNumber(item.amount),
         dueDate:
-          typeof item.dueDate === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(item.dueDate)
+          typeof item.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.dueDate)
             ? item.dueDate
             : 'Tanggal tidak tersedia',
         daysLeft: Math.min(365, Math.max(-365, boundedChatNumber(item.daysLeft, true))),
