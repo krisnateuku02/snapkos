@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: snapkos-ci-${{ github.workflow }}-${{ github.ref }}
+  group: snapkos-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -55,3 +55,6 @@ jobs:
 
       - name: Build production assets and server
         run: npm run build
+
+      - name: Build production Docker image
+        run: docker build --tag snapkos:ci .
