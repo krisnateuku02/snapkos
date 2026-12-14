@@ -91,59 +91,136 @@ interface AuthenticatedRequest extends Request {
   authUser?: VerifiedFirebaseClaims;
 }
 
-function createUserRateLimiter(limit: number, windowMs: number) {
+const UPSTASH_REDIS_REST_URL = process.env.UPSTASH_REDIS_REST_URL?.replace(/\/+$/, '');
+const UPSTASH_REDIS_REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
+
+async function consumeSharedRateLimit(
+  key: string,
+  windowMs: number
+): Promise<{ count: number; ttlMs: number }> {
+  if (!UPSTASH_REDIS_REST_URL || !UPSTASH_REDIS_REST_TOKEN) {
+    throw new Error('Shared rate-limit store is not configured');
+  }
+
+  const script =
+    "local count = redis.call('INCR', KEYS[1]); " +
+    "if count == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]); end; " +
+    "local ttl = redis.call('PTTL', KEYS[1]); " +
+    "return {count, ttl}";
+
+  const response = await fetch(UPSTASH_REDIS_REST_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: \`Bearer \${UPSTASH_REDIS_REST_TOKEN}\`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(['EVAL', script, '1', key, String(windowMs)]),
+    signal: AbortSignal.timeout(3000),
+  });
+
+  if (!response.ok) {
+    throw new Error(\`Shared rate-limit store returned HTTP \${response.status}\`);
+  }
+
+  const payload = (await response.json()) as { result?: unknown; error?: string };
+  if (payload.error || !Array.isArray(payload.result) || payload.result.length !== 2) {
+    throw new Error('Shared rate-limit store returned an invalid response');
+  }
+
+  const count = Number(payload.result[0]);
+  const ttlMs = Number(payload.result[1]);
+  if (!Number.isSafeInteger(count) || count < 1 || !Number.isFinite(ttlMs) || ttlMs < 0) {
+    throw new Error('Shared rate-limit store returned invalid counters');
+  }
+
+  return { count, ttlMs };
+}
+
+function createUserRateLimiter(scope: string, limit: number, windowMs: number) {
   const buckets = new Map<string, { count: number; resetAt: number }>();
   const maxBuckets = 10_000;
   let requestCount = 0;
 
-  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     const uid = req.authUser?.uid;
     if (!uid) {
       return res.status(401).json({ error: 'Sesi pengguna tidak ditemukan. Silakan login ulang.' });
     }
 
-    const now = Date.now();
-    requestCount += 1;
-    if (requestCount % 256 === 0 || (!buckets.has(uid) && buckets.size >= maxBuckets)) {
-      for (const [key, value] of buckets) {
-        if (value.resetAt <= now) buckets.delete(key);
+    try {
+      let count: number;
+      let resetAt: number;
+
+      if (UPSTASH_REDIS_REST_URL && UPSTASH_REDIS_REST_TOKEN) {
+        const uidHash = crypto.createHash('sha256').update(uid).digest('hex');
+        const shared = await consumeSharedRateLimit(
+          \`snapkos:rate:\${scope}:\${uidHash}\`,
+          windowMs
+        );
+        count = shared.count;
+        resetAt = Date.now() + shared.ttlMs;
+      } else {
+        if (process.env.NODE_ENV === 'production') {
+          return res.status(503).json({
+            error: 'Layanan AI belum siap menerima permintaan dengan aman.',
+          });
+        }
+
+        const now = Date.now();
+        requestCount += 1;
+        if (requestCount % 256 === 0 || (!buckets.has(uid) && buckets.size >= maxBuckets)) {
+          for (const [key, value] of buckets) {
+            if (value.resetAt <= now) buckets.delete(key);
+          }
+        }
+
+        if (!buckets.has(uid) && buckets.size >= maxBuckets) {
+          res.setHeader('Retry-After', '60');
+          return res.status(503).json({
+            error: 'Layanan sedang menerima banyak sesi. Coba lagi sebentar lagi.',
+          });
+        }
+
+        const bucket = buckets.get(uid);
+        if (!bucket || bucket.resetAt <= now) {
+          buckets.set(uid, { count: 1, resetAt: now + windowMs });
+        } else {
+          bucket.count += 1;
+        }
+
+        const current = buckets.get(uid)!;
+        count = current.count;
+        resetAt = current.resetAt;
       }
-    }
 
-    if (!buckets.has(uid) && buckets.size >= maxBuckets) {
-      res.setHeader('Retry-After', '60');
+      const remaining = Math.max(0, limit - count);
+      res.setHeader('RateLimit-Limit', String(limit));
+      res.setHeader('RateLimit-Remaining', String(remaining));
+      res.setHeader('RateLimit-Reset', String(Math.ceil(resetAt / 1000)));
+
+      if (count > limit) {
+        const retryAfter = Math.max(1, Math.ceil((resetAt - Date.now()) / 1000));
+        res.setHeader('Retry-After', String(retryAfter));
+        return res.status(429).json({
+          error: 'Batas penggunaan sementara tercapai. Tunggu sebentar sebelum mencoba lagi.',
+        });
+      }
+
+      return next();
+    } catch (error) {
+      console.error(
+        '[SnapKos Rate Limit Store Error]',
+        error instanceof Error ? error.message : 'Unknown error'
+      );
+      res.setHeader('Retry-After', '30');
       return res.status(503).json({
-        error: 'Layanan sedang menerima banyak sesi. Coba lagi sebentar lagi.',
+        error: 'Pengamanan sementara sedang tidak tersedia. Coba lagi beberapa saat.',
       });
     }
-
-    const bucket = buckets.get(uid);
-    if (!bucket || bucket.resetAt <= now) {
-      buckets.set(uid, { count: 1, resetAt: now + windowMs });
-    } else {
-      bucket.count += 1;
-    }
-
-    const current = buckets.get(uid)!;
-    const remaining = Math.max(0, limit - current.count);
-    res.setHeader('RateLimit-Limit', String(limit));
-    res.setHeader('RateLimit-Remaining', String(remaining));
-    res.setHeader('RateLimit-Reset', String(Math.ceil(current.resetAt / 1000)));
-
-    if (current.count > limit) {
-      const retryAfter = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
-      res.setHeader('Retry-After', String(retryAfter));
-      return res.status(429).json({
-        error: 'Batas penggunaan sementara tercapai. Tunggu sebentar sebelum mencoba lagi.',
-      });
-    }
-
-    return next();
   };
 }
-
-const analyzeRateLimiter = createUserRateLimiter(8, 60_000);
-const chatRateLimiter = createUserRateLimiter(20, 60_000);
+const analyzeRateLimiter = createUserRateLimiter('analyze', 8, 60_000);
+const chatRateLimiter = createUserRateLimiter('chat', 20, 60_000);
 
 async function requireFirebaseAuth(
   req: AuthenticatedRequest,
