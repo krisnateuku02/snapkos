@@ -8,8 +8,11 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
+  collection,
+  deleteDoc,
   doc,
   getDoc,
+  getDocs,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -49,6 +52,18 @@ test('Firestore rules isolate each user and enforce valid income writes', async 
   }));
 
   await assertFails(getDoc(doc(userB, 'users/userA_123/incomes/inc_1')));
+  await assertSucceeds(getDocs(collection(userA, 'users/userA_123/incomes')));
+  await assertFails(getDocs(collection(userB, 'users/userA_123/incomes')));
+  await assertSucceeds(updateDoc(incomeA, {
+    description: 'Kiriman diperbarui',
+    amount: 1600000,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(incomeA, {
+    ownerId: 'userB_456',
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(deleteDoc(doc(userB, 'users/userA_123/incomes/inc_1')));
   await assertFails(setDoc(doc(userB, 'users/userA_123/incomes/inc_attack'), {
     id: 'inc_attack',
     ownerId: 'userA_123',
@@ -123,6 +138,18 @@ test('records, priorities, and chat documents are isolated and validated', async
     updatedAt: serverTimestamp(),
   }));
   await assertFails(getDoc(doc(userB, 'users/userA_123/records/rec_1')));
+  await assertSucceeds(getDocs(collection(userA, 'users/userA_123/records')));
+  await assertFails(getDocs(collection(userB, 'users/userA_123/records')));
+  await assertSucceeds(updateDoc(recordRef, {
+    totalExpense: 55000,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(recordRef, {
+    ownerId: 'userB_456',
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(deleteDoc(doc(userB, 'users/userA_123/records/rec_1')));
+  await assertSucceeds(deleteDoc(recordRef));
 
   const priorityRef = doc(userA, 'users/userA_123/priorities/prio_1');
   await assertSucceeds(setDoc(priorityRef, {
@@ -169,6 +196,11 @@ test('records, priorities, and chat documents are isolated and validated', async
     createdAt: serverTimestamp(),
   }));
   await assertFails(getDoc(doc(userB, 'users/userA_123/chats/chat_1')));
+  await assertFails(updateDoc(chatRef, {
+    text: 'Pesan diubah',
+  }));
+  await assertFails(deleteDoc(doc(userB, 'users/userA_123/chats/chat_1')));
+  await assertSucceeds(deleteDoc(chatRef));
 });
 
 test('unauthenticated clients cannot read or write user data', async () => {
