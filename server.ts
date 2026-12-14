@@ -5,7 +5,7 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { formatRupiah, sanitizeAiAnalysisResponse } from './src/utils/expenseMath.ts';
+import { formatRupiah, sanitizeAiAnalysisResponse, sanitizeFinancialChatContext } from './src/utils/expenseMath.ts';
 import {
   decodeJwtSegment,
   isAllowedMimeType,
@@ -450,7 +450,7 @@ async function startServer() {
         });
       }
 
-      const ctx = financialContext;
+      const ctx = sanitizeFinancialChatContext(financialContext);
       const categorySummaryText =
         ctx && Array.isArray(ctx.categoryTotals) && ctx.categoryTotals.length > 0
           ? ctx.categoryTotals
