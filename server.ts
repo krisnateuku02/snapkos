@@ -111,7 +111,7 @@ async function consumeSharedRateLimit(
   const response = await fetch(UPSTASH_REDIS_REST_URL, {
     method: 'POST',
     headers: {
-      Authorization: \`Bearer \${UPSTASH_REDIS_REST_TOKEN}\`,
+      Authorization: `Bearer ${UPSTASH_REDIS_REST_TOKEN}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(['EVAL', script, '1', key, String(windowMs)]),
@@ -119,7 +119,7 @@ async function consumeSharedRateLimit(
   });
 
   if (!response.ok) {
-    throw new Error(\`Shared rate-limit store returned HTTP \${response.status}\`);
+    throw new Error(`Shared rate-limit store returned HTTP ${response.status}`);
   }
 
   const payload = (await response.json()) as { result?: unknown; error?: string };
@@ -154,7 +154,7 @@ function createUserRateLimiter(scope: string, limit: number, windowMs: number) {
       if (UPSTASH_REDIS_REST_URL && UPSTASH_REDIS_REST_TOKEN) {
         const uidHash = crypto.createHash('sha256').update(uid).digest('hex');
         const shared = await consumeSharedRateLimit(
-          \`snapkos:rate:\${scope}:\${uidHash}\`,
+          `snapkos:rate:${scope}:${uidHash}`,
           windowMs
         );
         count = shared.count;
