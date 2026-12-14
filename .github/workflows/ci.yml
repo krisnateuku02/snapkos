@@ -38,6 +38,9 @@ jobs:
       - name: Run unit tests
         run: npm run test
 
+      - name: Validate Firestore rules with the emulator
+        run: npx --yes firebase-tools@latest emulators:exec --only firestore --project demo-snapkos "node -e \"console.log('Firestore emulator started and rules loaded')\""
+
       - name: Type-check
         run: npm run lint
 
