@@ -12,6 +12,7 @@ import {
   normalizeCategory,
   recalculateRecordTotals,
   sanitizeAiAnalysisResponse,
+  sanitizeFinancialChatContext,
   sanitizeExpenseItemForFirestore,
   sortPriorityExpenses,
 } from './expenseMath.ts';
@@ -25,6 +26,47 @@ import {
   validateFirebaseTokenClaims,
 } from './securityHelpers.ts';
 import type { AnalysisRecord, ExpenseItem, IncomeEntry, PriorityExpense } from '../types/expense.ts';
+
+test('sanitizeFinancialChatContext bounds values and ignores malformed nested entries', () => {
+  const clean = sanitizeFinancialChatContext({
+    currentBalance: -250,
+    totalIncome: Number.POSITIVE_INFINITY,
+    totalExpense: 9_999_999_999,
+    balancePercentOfIncome: 250,
+    isLowBalance: 'yes',
+    recordCount: 20_000,
+    recentImpulsiveItems: [
+      null,
+      { name: '  Kopi  ', totalPrice: -50, category: 'Tidak dikenal' },
+      { name: 'A'.repeat(200), totalPrice: 15000, category: 'Jajan/Kopi' },
+    ],
+    categoryTotals: [
+      { category: 'Makanan & Minuman', amount: 12000, percentage: 140 },
+      { category: 'Invalid', amount: 'not-a-number', percentage: 20 },
+    ],
+    upcomingPriorities: [
+      null,
+      { title: 'Kos', amount: 750000, dueDate: 'not-a-date', daysLeft: -900, statusLabel: 'overdue' },
+    ],
+  });
+
+  assert.ok(clean);
+  assert.equal(clean.currentBalance, -250);
+  assert.equal(clean.totalIncome, 0);
+  assert.equal(clean.totalExpense, 1_000_000_000);
+  assert.equal(clean.balancePercentOfIncome, 100);
+  assert.equal(clean.isLowBalance, false);
+  assert.equal(clean.recordCount, 10000);
+  assert.equal(clean.recentImpulsiveItems.length, 2);
+  assert.equal(clean.recentImpulsiveItems[0].name, 'Kopi');
+  assert.equal(clean.recentImpulsiveItems[0].totalPrice, 0);
+  assert.equal(clean.recentImpulsiveItems[0].category, 'Lainnya');
+  assert.equal(clean.categoryTotals[0].percentage, 100);
+  assert.equal(clean.categoryTotals[1].amount, 0);
+  assert.equal(clean.upcomingPriorities[0].dueDate, 'Tanggal tidak tersedia');
+  assert.equal(clean.upcomingPriorities[0].daysLeft, -365);
+  assert.equal(sanitizeFinancialChatContext(null), undefined);
+});
 
 test('formatRupiah formats Indonesian currency cleanly', () => {
   assert.equal(formatRupiah(118500), 'Rp 118.500');
