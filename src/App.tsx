@@ -784,7 +784,10 @@ function SnapKosWorkspace() {
     const prioPath = `users/${uid}/priorities/${priority.id}`;
 
     try {
-      await setDoc(doc(db, 'users', uid, 'records', recId), {
+      // Record the expense and mark the bill as paid atomically.
+      // This prevents a failed write from leaving the wallet and bill status inconsistent.
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'users', uid, 'records', recId), {
         id: recId,
         ownerId: uid,
         title: `Bayar Prioritas: ${priority.title}`.slice(0, 120),
@@ -811,18 +814,14 @@ function SnapKosWorkspace() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, recPath);
-    }
-
-    try {
-      await updateDoc(doc(db, 'users', uid, 'priorities', priority.id), {
+      batch.update(doc(db, 'users', uid, 'priorities', priority.id), {
         isPaid: true,
         updatedAt: serverTimestamp(),
       });
+      await batch.commit();
       setPriorityErrorMsg('');
       setPriorityStatusMsg(
-        `"${priority.title}" ditandai lunas dan otomatis memotong saldo dompet.`
+        `"${priority.title}" ditandai lunas dan otomatis dicatat sebagai pengeluaran.`
       );
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, prioPath);
