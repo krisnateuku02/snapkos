@@ -104,7 +104,7 @@ function createUserRateLimiter(limit: number, windowMs: number) {
 
     const now = Date.now();
     requestCount += 1;
-    if (requestCount % 256 === 0 || buckets.size >= maxBuckets) {
+    if (requestCount % 256 === 0 || (!buckets.has(uid) && buckets.size >= maxBuckets)) {
       for (const [key, value] of buckets) {
         if (value.resetAt <= now) buckets.delete(key);
       }
