@@ -27,6 +27,14 @@ export function validateFirebaseTokenClaims(
     return null;
   }
 
+  if (
+    typeof claims.auth_time !== 'number' ||
+    !Number.isFinite(claims.auth_time) ||
+    claims.auth_time > nowSeconds + 300
+  ) {
+    return null;
+  }
+
   if (claims.email_verified !== true) {
     return null;
   }

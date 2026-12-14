@@ -1,68 +1,35 @@
-# Security Summary
+# SnapKos — Catatan Keamanan dan Status Verifikasi
 
-**Reviewed Files**: 14
-**Issues Resolved**: 4
+Dokumen ini membedakan perlindungan yang terlihat di source code dari hal-hal yang belum diuji pada infrastruktur Firebase/hosting aktif. Jangan menganggap daftar kontrol di bawah sebagai sertifikasi keamanan atau bukti bahwa layanan sudah siap dibuka untuk publik.
 
-### Issues Resolved
-| Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
-|---|---|---|---|---|---|---|
-| Unauthenticated AI Proxy | `server.ts` | 78 | `/api/analyze` and `/api/chat` accepted unauthenticated requests from any caller without verifying a user session. | High | Fixed | Added `requireFirebaseAuth` middleware verifying Firebase ID token RSA-SHA256 signatures against Google's rotating x509 public keys plus `aud`, `iss`, `exp`, and `email_verified` claims. |
-| Missing Multi-User Isolation | `src/App.tsx` | 88 | Financial records, incomes, and chats were stored in shared browser `localStorage`, mixing data on shared devices and lacking server-side authorization. | High | Fixed | Migrated storage to per-user Firestore subcollections under `/users/{uid}/...` gated by Google Sign-In (`AuthGate`) and strict Eight Pillars `firestore.rules`. |
-| Unbounded Upload & Error Leakage | `server.ts` | 206 | `/api/analyze` accepted arbitrary `image/*` subtypes (such as SVG) without decoded size checks and forwarded raw `error.message` strings in 500 error JSON responses. | Medium | Fixed | Restricted image MIME types to JPEG/PNG/WebP (`isAllowedMimeType`), capped decoded images at 6 MB and text inputs at 4,000/2,000 chars, added security headers, and sanitized 500 responses. |
-| External URL & Token Storage | `src/utils/googleCalendar.ts` | 64 | Calendar event links rendered into `<a>` tags needed protocol validation, and OAuth tokens required strict memory-only confinement. | Medium | Fixed | Enforced `https:` URL validation via `isSafeHttpsUrl()` and `^https://` rules in `firestore.rules`, and kept Google Calendar access tokens strictly in JS memory (`src/firebase.ts`). |
+## Kontrol yang terlihat pada source code
 
-### Safeguards Verified
-| Area | File | How It's Protected |
+| Area | Implementasi yang ditemukan | Batas verifikasi |
 |---|---|---|
-| API Keys & Secrets | `server.ts` | `GEMINI_API_KEY` is loaded from server environment variables (`process.env`) and never exposed to the browser bundle. |
-| Firestore Access Control | `firestore.rules` | Default-deny catch-all at top; every collection requires `email_verified == true`, `request.auth.uid == userId`, `ownerId` immutability, `request.time` timestamps, and strict `hasAll`/`hasOnly`/`affectedKeys` allowlists. |
-| Dependency Audit | `bun.lock` | `bun audit` checked 261 installed packages with 0 known vulnerabilities found. |
-| React Rendering | `src/components/ChatAdvisorView.tsx` | User and AI text are rendered safely through React JSX nodes without `dangerouslySetInnerHTML`. |
+| Autentikasi endpoint AI | `server.ts` memeriksa Firebase ID token, memverifikasi tanda tangan RS256 memakai sertifikat publik Google, dan memeriksa klaim project, masa berlaku, serta email terverifikasi. | Belum ada pengujian integrasi terhadap Firebase Authentication aktif. |
+| Isolasi data | Data aplikasi menggunakan jalur Firestore per pengguna di bawah `/users/{uid}/...`; `firestore.rules` memuat aturan kepemilikan dan default-deny. | File rules di repository tidak membuktikan rules sudah dipublikasikan ke project Firebase yang digunakan. |
+| Validasi upload | Endpoint analisis membatasi tipe gambar ke JPEG/PNG/WebP, ukuran gambar hasil decode, dan panjang catatan. | Belum diuji dengan rangkaian upload adversarial pada server yang berjalan. |
+| Respons server | Server memasang beberapa security headers dan mengembalikan pesan error yang lebih umum untuk kegagalan API. | Header dan konfigurasi reverse proxy produksi masih perlu diperiksa setelah deployment. |
+| Google Calendar | Access token Calendar disimpan di memori aplikasi; URL tautan event divalidasi sebagai HTTPS sebelum dipakai. | Alur OAuth dan revocation belum diuji end-to-end di domain produksi. |
+| Pembatasan AI | Ada rate limit per UID per proses: 8 analisis dan 20 chat per 60 detik. | Memori lokal tidak dibagi antar-instance dan ter-reset saat restart; belum menggantikan shared rate limiter atau kontrol biaya provider. |
 
-## PoC Verification
+## Status pengujian
 
-### Unauthenticated Access & Upload Validation on `/api/analyze`
+- `src/utils/expenseMath.test.ts` berisi unit test fungsi keuangan dan helper.
+- `firestore.rules.test.ts` berisi pemeriksaan teks rules dan model evaluasi sederhana yang ditulis di TypeScript. File ini **bukan** Firebase Emulator Rules Unit Testing dan tidak mengeksekusi rules engine Firestore.
+- Belum ada bukti pada dokumen ini bahwa build produksi, type-check, audit dependensi terbaru, pengujian Firebase live, atau pengujian end-to-end telah berhasil dijalankan.
+- Tidak ada klaim bahwa Firestore Rules sudah di-deploy atau bahwa hasil audit dependensi adalah nol kerentanan.
 
-#### Summary
-| Field | Value |
-|---|---|
-| Issue Type | Missing Authentication Check & Unrestricted Upload Type |
-| Impact | High |
-| Affected File | `server.ts:78` |
-| Test Scenario | `POST /api/analyze` with no `Authorization` header (or a forged `Bearer invalid.token.here` header), and `image/svg+xml` payload |
+## Pekerjaan wajib sebelum rilis publik
 
-#### How It Was Fixed
-Every request to `/api/analyze` and `/api/chat` now passes through `requireFirebaseAuth`, which verifies the `RS256` signature against Google's official `securetoken` certificates and checks `aud`, `iss`, `exp`, `iat`, `sub`, and `email_verified === true` before parsing request inputs.
+1. Jalankan `npm test`, `npm run lint`, dan `npm run build` di lingkungan Node yang memiliki seluruh dependensi terpasang; simpan hasil CI.
+2. Tambahkan pengujian Firestore Rules menggunakan Firebase Emulator untuk akses lintas pengguna, validasi dokumen, dan operasi baca/tulis yang benar.
+3. Tinjau validasi nested fields untuk item analisis dan tips di Firestore Rules, termasuk batas ukuran dan nilai.
+4. Tambahkan rate limiter terdistribusi/shared store, perlindungan lapisan IP, monitoring, serta quota dan billing alert Gemini.
+5. Uji login, penyimpanan, edit, hapus, analisis struk, chat, dan Calendar di domain produksi.
+6. Pastikan secret server hanya disimpan di secret manager. Jangan commit file `.env` atau menempelkan nilai secret ke issue, chat, atau log.
+7. Tinjau konfigurasi Firebase API key restrictions, Authentication authorized domains, Firestore Rules deployment, backup/retention, dan prosedur respons insiden.
 
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | Unauthenticated `POST /api/analyze` arrives at `server.ts:196` | Enters `requireFirebaseAuth` (`server.ts:78`) |
-| 2 | Checks `req.headers.authorization` for `Bearer ` prefix (`server.ts:84`) and calls `verifyFirebaseIdToken(token)` (`server.ts:98`) | Missing or invalid token returns `null` |
-| 3 | Handler immediately returns HTTP `401` JSON without touching `GEMINI_API_KEY` | **Handled Safely** |
+## Prinsip
 
-#### Conclusion
-**Fix Verified** - Unauthenticated callers and unverified/expired tokens are rejected with HTTP `401` before any Gemini API call or image parsing executes.
-
-### Cross-Tenant Write & XSS Calendar Link Injection in Firestore
-
-#### Summary
-| Field | Value |
-|---|---|
-| Issue Type | Cross-User Data Access & Unsafe `javascript:` URL Injection |
-| Impact | High |
-| Affected File | `firestore.rules:114` |
-| Test Scenario | User A writes `/users/userB/incomes/inc1` or sets `calendarHtmlLink: "javascript:alert(1)"` on `/users/userA/priorities/prio_3` |
-
-#### How It Was Fixed
-`firestore.rules` binds every collection to `/users/{userId}/...`, validates `isOwnerPath(userId)` (`request.auth.uid == userId && request.auth.token.email_verified == true`), and restricts `calendarHtmlLink` via `data.calendarHtmlLink.matches('^https://')`.
-
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | Adversarial payload targets `/users/userB/...` or includes `javascript:alert(1)` | Enters Firestore match rule |
-| 2 | `isOwnerPath(userId)` rejects `uidA != userB`, and `isValidPriorityExpense()` checks `calendarHtmlLink.matches('^https://')` (`firestore.rules:136`) | Evaluates to `false` |
-| 3 | Firestore denies the operation with `PERMISSION_DENIED` | **Handled Safely** |
-
-#### Conclusion
-**Fix Verified** - Cross-tenant reads/writes and unsafe URL schemes are rejected both by deployed `firestore.rules` (linted with 0 warnings) and tested in `firestore.rules.test.ts`.
+Jangan menyatakan SnapKos "aman sepenuhnya" atau "siap produksi" hanya berdasarkan pembacaan source code. Status harus dinaikkan setelah hasil pengujian dan konfigurasi layanan aktif dapat diverifikasi.

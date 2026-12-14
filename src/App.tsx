@@ -18,6 +18,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -784,45 +785,54 @@ function SnapKosWorkspace() {
     const prioPath = `users/${uid}/priorities/${priority.id}`;
 
     try {
-      await setDoc(doc(db, 'users', uid, 'records', recId), {
-        id: recId,
-        ownerId: uid,
-        title: `Bayar Prioritas: ${priority.title}`.slice(0, 120),
-        sourceType: 'text_note',
-        noteText: `Pembayaran tagihan prioritas (${priority.dueDate})`,
-        summaryMessage: `Pembayaran kewajiban prioritas "${priority.title}" sebesar ${formatRupiah(
-          priority.amount
-        )} telah dicatat ke pengeluaran dompet.`,
-        items: [
-          {
-            id: makeDocId('item'),
-            name: priority.title.slice(0, 120),
-            quantity: 1,
-            unitPrice: priority.amount,
-            totalPrice: priority.amount,
-            category: priority.category,
-            isImpulsive: false,
-          },
-        ],
-        tips: [],
-        totalExpense: priority.amount,
-        impulsiveTotal: 0,
-        potentialMonthlySavings: 0,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, recPath);
-    }
+      // Read the current bill and write both changes in one transaction.
+      // Concurrent clicks cannot create duplicate expense records.
+      await runTransaction(db, async (transaction) => {
+        const priorityRef = doc(db, 'users', uid, 'priorities', priority.id);
+        const prioritySnapshot = await transaction.get(priorityRef);
+        if (!prioritySnapshot.exists()) {
+          throw new Error('Tagihan tidak ditemukan. Muat ulang halaman lalu coba lagi.');
+        }
+        if (prioritySnapshot.data().isPaid === true) {
+          throw new Error('Tagihan ini sudah ditandai lunas.');
+        }
 
-    try {
-      await updateDoc(doc(db, 'users', uid, 'priorities', priority.id), {
-        isPaid: true,
-        updatedAt: serverTimestamp(),
+        const recordRef = doc(db, 'users', uid, 'records', recId);
+        transaction.set(recordRef, {
+          id: recId,
+          ownerId: uid,
+          title: `Bayar Prioritas: ${priority.title}`.slice(0, 120),
+          sourceType: 'text_note',
+          noteText: `Pembayaran tagihan prioritas (${priority.dueDate})`,
+          summaryMessage: `Pembayaran kewajiban prioritas "${priority.title}" sebesar ${formatRupiah(
+            priority.amount
+          )} telah dicatat ke pengeluaran dompet.`,
+          items: [
+            {
+              id: makeDocId('item'),
+              name: priority.title.slice(0, 120),
+              quantity: 1,
+              unitPrice: priority.amount,
+              totalPrice: priority.amount,
+              category: priority.category,
+              isImpulsive: false,
+            },
+          ],
+          tips: [],
+          totalExpense: priority.amount,
+          impulsiveTotal: 0,
+          potentialMonthlySavings: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        transaction.update(priorityRef, {
+          isPaid: true,
+          updatedAt: serverTimestamp(),
+        });
       });
       setPriorityErrorMsg('');
       setPriorityStatusMsg(
-        `"${priority.title}" ditandai lunas dan otomatis memotong saldo dompet.`
+        `"${priority.title}" ditandai lunas dan otomatis dicatat sebagai pengeluaran.`
       );
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, prioPath);

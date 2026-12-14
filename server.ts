@@ -90,6 +90,50 @@ interface AuthenticatedRequest extends Request {
   authUser?: VerifiedFirebaseClaims;
 }
 
+function createUserRateLimiter(limit: number, windowMs: number) {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    const uid = req.authUser?.uid;
+    if (!uid) {
+      return res.status(401).json({ error: 'Sesi pengguna tidak ditemukan. Silakan login ulang.' });
+    }
+
+    const now = Date.now();
+    const bucket = buckets.get(uid);
+    if (!bucket || bucket.resetAt <= now) {
+      buckets.set(uid, { count: 1, resetAt: now + windowMs });
+    } else {
+      bucket.count += 1;
+    }
+
+    if (buckets.size > 5000) {
+      for (const [key, value] of buckets) {
+        if (value.resetAt <= now) buckets.delete(key);
+      }
+    }
+
+    const current = buckets.get(uid)!;
+    const remaining = Math.max(0, limit - current.count);
+    res.setHeader('RateLimit-Limit', String(limit));
+    res.setHeader('RateLimit-Remaining', String(remaining));
+    res.setHeader('RateLimit-Reset', String(Math.ceil(current.resetAt / 1000)));
+
+    if (current.count > limit) {
+      const retryAfter = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfter));
+      return res.status(429).json({
+        error: 'Batas penggunaan sementara tercapai. Tunggu sebentar sebelum mencoba lagi.',
+      });
+    }
+
+    return next();
+  };
+}
+
+const analyzeRateLimiter = createUserRateLimiter(8, 60_000);
+const chatRateLimiter = createUserRateLimiter(20, 60_000);
+
 async function requireFirebaseAuth(
   req: AuthenticatedRequest,
   res: Response,
@@ -222,9 +266,9 @@ async function startServer() {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '9mb' }));
 
-  app.post('/api/analyze', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/analyze', requireFirebaseAuth, analyzeRateLimiter, async (req: AuthenticatedRequest, res) => {
     try {
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
@@ -234,7 +278,8 @@ async function startServer() {
         });
       }
 
-      const { noteText, imageDataUrl } = req.body as {
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const { noteText, imageDataUrl } = body as {
         noteText?: string;
         imageDataUrl?: string;
       };
@@ -376,7 +421,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/chat', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/chat', requireFirebaseAuth, chatRateLimiter, async (req: AuthenticatedRequest, res) => {
     try {
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
@@ -386,7 +431,8 @@ async function startServer() {
         });
       }
 
-      const { message, history, financialContext } = req.body as {
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const { message, history, financialContext } = body as {
         message?: string;
         history?: Array<{ role: 'user' | 'model'; text: string }>;
         financialContext?: FinancialChatContext;
@@ -551,6 +597,29 @@ Gaya Bicara & Aturan Menjawab:
           : 'Gagal menghubungi Konsultasi AI saat ini. Coba ulangi beberapa saat lagi.',
       });
     }
+  });
+
+  app.get('/healthz', (_req, res) => {
+    return res.status(200).json({ status: 'ok', service: 'snapkos' });
+  });
+
+  app.use('/api', (_req, res) => {
+    return res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) return next(err);
+
+    const parserError = err as { status?: number; type?: string };
+    if (parserError?.type === 'entity.too.large' || parserError?.status === 413) {
+      return res.status(413).json({ error: 'Ukuran permintaan terlalu besar.' });
+    }
+    if (err instanceof SyntaxError && 'body' in err) {
+      return res.status(400).json({ error: 'Format JSON permintaan tidak valid.' });
+    }
+
+    console.error('[SnapKos Request Error]', err instanceof Error ? err.message : 'Unknown error');
+    return res.status(500).json({ error: 'Terjadi kesalahan pada server.' });
   });
 
   if (process.env.NODE_ENV !== 'production') {
