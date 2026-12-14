@@ -8,7 +8,6 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  collection,
   doc,
   getDoc,
   serverTimestamp,
