@@ -12,7 +12,7 @@ Aplikasi pencatatan dan analisis pengeluaran dengan React, Firebase, Express, da
 
 1. Salin `.env.example` menjadi `.env`.
 2. Isi `GEMINI_API_KEY` di `.env` dengan secret milik server.
-3. Pastikan `firebase-applet-config.json` menunjuk ke Firebase project yang benar.
+3. Pastikan `firebase-applet-config.json` menunjuk ke Firebase project yang benar. File ini berisi konfigurasi client Firebase, bukan tempat menyimpan secret server.
 4. Jalankan `npm install`.
 5. Jalankan `npm run dev`.
 
@@ -24,6 +24,8 @@ npm run lint
 npm run build
 NODE_ENV=production PORT=3000 npm start
 ```
+
+Catatan: pemeriksaan `firestore.rules.test.ts` saat ini merupakan pengujian model/teks lokal, bukan pengujian terhadap Firestore Rules melalui Firebase Emulator. Jalankan pengujian emulator sebelum menganggap aturan akses sudah tervalidasi.
 
 Jangan masukkan nilai secret ke command yang disimpan di shell history; gunakan secret manager atau environment lokal yang aman.
 
@@ -38,8 +40,11 @@ Sebelum membuka layanan untuk publik:
 3. Pastikan Firestore Rules yang benar sudah dipublikasikan pada project Firebase yang digunakan.
 4. Konfigurasikan secret `GEMINI_API_KEY` di layanan hosting.
 5. Uji pendaftaran/login, simpan data, analisis struk, chat AI, dan isolasi data antar-akun pada domain produksi.
-6. Pasang billing alert dan batas penggunaan API pada Google Cloud / Gemini.
+6. Jalankan pengujian Firestore Rules menggunakan Firebase Emulator.
+7. Pasang billing alert dan batas penggunaan API pada Google Cloud / Gemini.
 
 ## Catatan batas rate limiter
 
-Rate limit per akun dan shared-store belum dipasang pada versi ini. Untuk layanan publik, tambahkan pembatasan request terdistribusi sebelum membuka endpoint AI tanpa batas.
+Server saat ini menerapkan pembatasan per akun dalam satu proses server: maksimal 8 permintaan analisis dan 20 permintaan chat per 60 detik untuk setiap UID yang sudah terautentikasi. Penghitung disimpan di memori proses, sehingga akan ter-reset saat proses restart dan tidak dibagikan antar-instance.
+
+Pembatasan ini membantu mengurangi penyalahgunaan pada satu instance, tetapi belum cukup sebagai kontrol biaya untuk layanan publik berskala multi-instance. Sebelum rilis publik, tambahkan shared store (misalnya Redis), batas berbasis IP untuk lapisan awal, pemantauan penggunaan, dan batas biaya/quota di penyedia AI.
