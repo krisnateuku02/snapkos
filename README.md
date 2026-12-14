@@ -52,6 +52,6 @@ Sebelum membuka layanan untuk publik:
 
 ## Catatan batas rate limiter
 
-Server saat ini menerapkan pembatasan per akun dalam satu proses server: maksimal 8 permintaan analisis dan 20 permintaan chat per 60 detik untuk setiap UID yang sudah terautentikasi. Penghitung disimpan di memori proses, sehingga akan ter-reset saat proses restart dan tidak dibagikan antar-instance.
+Server menerapkan batas 8 permintaan analisis dan 20 permintaan chat per 60 detik per UID terautentikasi pada setiap proses. Penyimpanan penghitung dibatasi maksimal 10.000 UID aktif per limiter dan entri kedaluwarsa dibersihkan berkala. Parser JSON juga membatasi payload umum hingga 128 KB; hanya endpoint analisis struk yang menerima hingga 9 MB untuk menampung gambar yang telah dibatasi maksimal 6 MB.
 
-Pembatasan ini membantu mengurangi penyalahgunaan pada satu instance, tetapi belum cukup sebagai kontrol biaya untuk layanan publik berskala multi-instance. Sebelum rilis publik, tambahkan shared store (misalnya Redis), batas berbasis IP untuk lapisan awal, pemantauan penggunaan, dan batas biaya/quota di penyedia AI.
+**Batas penting:** penghitung masih berada di memori proses. Nilainya ter-reset saat proses restart dan tidak dibagikan antar-instance. Karena itu, pembatasan ini belum menjadi kontrol biaya yang memadai untuk layanan publik multi-instance. Sebelum rilis publik, pasang shared rate-limit store (misalnya Redis/layanan setara), perlindungan lapisan jaringan/IP, pemantauan penggunaan, serta batas biaya dan kuota di penyedia AI. Jangan menganggap batas per proses sebagai perlindungan biaya produksi.
