@@ -25,7 +25,14 @@ npm run build
 NODE_ENV=production PORT=3000 npm start
 ```
 
-Catatan: pemeriksaan `firestore.rules.test.ts` saat ini merupakan pengujian model/teks lokal, bukan pengujian terhadap Firestore Rules melalui Firebase Emulator. Jalankan pengujian emulator sebelum menganggap aturan akses sudah tervalidasi.
+Pengujian Firestore Rules sungguhan dijalankan pada CI melalui Firebase Emulator. Untuk menjalankannya secara lokal:
+
+```bash
+npm install --no-save --package-lock=false --legacy-peer-deps @firebase/rules-unit-testing@5.0.0
+npx firebase-tools@14.22.0 emulators:exec --only firestore --project demo-snapkos "npx tsx --test firestore.rules.emulator.test.ts"
+```
+
+Pengujian emulator mencakup isolasi antar-akun, penolakan akses tanpa autentikasi, validasi data pemasukan/pengeluaran/tagihan/chat, dan pembatasan perubahan kepemilikan. Gunakan project ID `demo-snapkos` untuk pengujian lokal agar tidak menyentuh database produksi.
 
 Jangan masukkan nilai secret ke command yang disimpan di shell history; gunakan secret manager atau environment lokal yang aman.
 
