@@ -45,7 +45,7 @@ jobs:
           java-version: '21'
 
       - name: Install temporary Firestore rules test dependency
-        run: npm install --no-save --package-lock=false @firebase/rules-unit-testing@5.0.0
+        run: npm install --no-save --package-lock=false --legacy-peer-deps @firebase/rules-unit-testing@5.0.0
 
       - name: Run Firestore rules emulator tests
         run: npx --yes firebase-tools@14.22.0 emulators:exec --only firestore --project demo-snapkos "npx tsx --test firestore.rules.emulator.test.ts"
