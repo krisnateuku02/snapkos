@@ -1,0 +1,283 @@
+{
+  "entities": {
+    "IncomeEntry": {
+      "title": "IncomeEntry",
+      "description": "Pencatatan uang masuk dompet milik pengguna tertentu.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID unik pemasukan."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pemilik pemasukan."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Keterangan sumber uang masuk."
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Nominal pemasukan dalam Rupiah (> 0)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu dibuat oleh server."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu diperbarui oleh server."
+        }
+      },
+      "required": ["id", "ownerId", "description", "amount", "createdAt", "updatedAt"]
+    },
+    "AnalysisRecord": {
+      "title": "AnalysisRecord",
+      "description": "Hasil analisis struk atau catatan pengeluaran harian pengguna.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID unik catatan analisis."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pemilik catatan."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Judul analisis pengeluaran."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["receipt_image", "text_note", "combined"],
+          "description": "Sumber input analisis."
+        },
+        "merchantName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Nama toko opsional."
+        },
+        "noteText": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "Catatan teks pengeluaran opsional."
+        },
+        "summaryMessage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600,
+          "description": "Ringkasan hasil analisis."
+        },
+        "items": {
+          "type": "array",
+          "description": "Daftar item terstruktur (maksimal 100 item per struk)."
+        },
+        "tips": {
+          "type": "array",
+          "description": "Daftar saran hemat (maksimal 3 saran)."
+        },
+        "totalExpense": {
+          "type": "integer",
+          "description": "Total pengeluaran dalam Rupiah."
+        },
+        "impulsiveTotal": {
+          "type": "integer",
+          "description": "Total item impulsif dalam Rupiah."
+        },
+        "potentialMonthlySavings": {
+          "type": "integer",
+          "description": "Estimasi hemat bulanan dalam Rupiah."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu dibuat oleh server."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu diperbarui oleh server."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "sourceType",
+        "summaryMessage",
+        "items",
+        "tips",
+        "totalExpense",
+        "impulsiveTotal",
+        "potentialMonthlySavings",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PriorityExpense": {
+      "title": "PriorityExpense",
+      "description": "Daftar pengeluaran prioritas dan pengingat deadline pembayaran.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID unik pengeluaran prioritas."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pemilik tagihan prioritas."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nama tagihan atau kewajiban prioritas (misal Bayar Kos)."
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Nominal estimasi tagihan dalam Rupiah (> 0)."
+        },
+        "dueDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Tanggal jatuh tempo format YYYY-MM-DD."
+        },
+        "reminderDaysBefore": {
+          "type": "integer",
+          "description": "Jumlah hari pengingat sebelum jatuh tempo (0..30)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Makanan & Minuman", "Kebutuhan Pokok", "Jajan/Kopi", "Transportasi", "Lainnya"],
+          "description": "Kategori pengeluaran prioritas."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Catatan tambahan pembayaran opsional."
+        },
+        "isPaid": {
+          "type": "boolean",
+          "description": "Status apakah sudah dibayar."
+        },
+        "calendarEventId": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "ID event Google Calendar jika tersinkronisasi."
+        },
+        "calendarHtmlLink": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https://[^\\s]+$",
+          "description": "Tautan event Google Calendar."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu dibuat oleh server."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu diperbarui oleh server."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "amount",
+        "dueDate",
+        "reminderDaysBefore",
+        "category",
+        "isPaid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Riwayat percakapan Tanya SnapKos milik pengguna.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID unik pesan chat."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pemilik pesan."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "model"],
+          "description": "Pengirim pesan."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000,
+          "description": "Isi pesan teks."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu dibuat oleh server."
+        }
+      },
+      "required": ["id", "ownerId", "role", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/incomes/{incomeId}": {
+      "schema": { "$ref": "#/entities/IncomeEntry" },
+      "description": "Catatan pemasukan pribadi per pengguna."
+    },
+    "/users/{userId}/records/{recordId}": {
+      "schema": { "$ref": "#/entities/AnalysisRecord" },
+      "description": "Riwayat analisis struk & catatan pengeluaran per pengguna."
+    },
+    "/users/{userId}/priorities/{priorityId}": {
+      "schema": { "$ref": "#/entities/PriorityExpense" },
+      "description": "Daftar pengeluaran prioritas dan jadwal pengingat per pengguna."
+    },
+    "/users/{userId}/chats/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Riwayat konsultasi Tanya SnapKos per pengguna."
+    }
+  }
+}

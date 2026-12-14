@@ -177,7 +177,7 @@ export function AnalysisResultPanel({
           onClick={onLoadDemo}
           className="mt-5 px-4 py-2.5 text-sm font-semibold text-[#111216] bg-white hover:bg-slate-50 border border-[#E5D7D2] rounded-xl transition-colors"
         >
-          Lihat Contoh Hasil Analisis
+          Isi Contoh Catatan di Panel Kiri
         </button>
       </section>
     );

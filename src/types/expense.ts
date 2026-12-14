@@ -36,8 +36,10 @@ export type SourceType = 'receipt_image' | 'text_note' | 'combined';
 
 export interface AnalysisRecord {
   id: string;
+  ownerId?: string;
   title: string;
   createdAt: string;
+  updatedAt?: string;
   sourceType: SourceType;
   merchantName?: string;
   noteText?: string;
@@ -60,9 +62,11 @@ export interface CategoryBreakdownRow {
 
 export interface IncomeEntry {
   id: string;
+  ownerId?: string;
   description: string;
   amount: number;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface WalletStats {
@@ -84,6 +88,31 @@ export interface MutationEntry {
   sourceRecordId?: string;
 }
 
+export type PriorityUrgencyStatus = 'overdue' | 'today' | 'urgent' | 'upcoming' | 'paid';
+
+export interface PriorityExpense {
+  id: string;
+  ownerId?: string;
+  title: string;
+  amount: number;
+  dueDate: string;
+  reminderDaysBefore: number;
+  category: ExpenseCategory;
+  notes?: string;
+  isPaid: boolean;
+  calendarEventId?: string;
+  calendarHtmlLink?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PriorityDeadlineInfo {
+  daysLeft: number;
+  status: PriorityUrgencyStatus;
+  badgeLabel: string;
+  shouldNotify: boolean;
+}
+
 export interface FinancialChatContext {
   currentBalance: number;
   totalIncome: number;
@@ -100,11 +129,19 @@ export interface FinancialChatContext {
     amount: number;
     percentage: number;
   }>;
+  upcomingPriorities: Array<{
+    title: string;
+    amount: number;
+    dueDate: string;
+    daysLeft: number;
+    statusLabel: string;
+  }>;
   recordCount: number;
 }
 
 export interface ChatMessage {
   id: string;
+  ownerId?: string;
   role: 'user' | 'model';
   text: string;
   createdAt: string;

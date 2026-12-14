@@ -274,11 +274,11 @@ export function AnalyzerInputPanel({
       </section>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-        <span>Gratis tanpa login</span>
+        <span>Data terisolasi per akun</span>
         <span aria-hidden="true">·</span>
         <span>5 kategori otomatis</span>
         <span aria-hidden="true">·</span>
-        <span>Tersimpan di browser</span>
+        <span>Tersimpan aman di akunmu</span>
       </div>
     </div>
   );

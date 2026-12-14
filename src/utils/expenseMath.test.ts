@@ -8,11 +8,23 @@ import {
   computeWalletStats,
   filterExpenseItems,
   formatRupiah,
+  getPriorityDeadlineInfo,
   normalizeCategory,
   recalculateRecordTotals,
   sanitizeAiAnalysisResponse,
-} from './expenseMath';
-import type { AnalysisRecord, ExpenseItem, IncomeEntry } from '../types/expense';
+  sanitizeExpenseItemForFirestore,
+  sortPriorityExpenses,
+} from './expenseMath.ts';
+import {
+  buildGoogleCalendarTemplateUrl,
+  generatePriorityIcsContent,
+} from './googleCalendar.ts';
+import {
+  isAllowedMimeType,
+  isSafeHttpsUrl,
+  validateFirebaseTokenClaims,
+} from './securityHelpers.ts';
+import type { AnalysisRecord, ExpenseItem, IncomeEntry, PriorityExpense } from '../types/expense.ts';
 
 test('formatRupiah formats Indonesian currency cleanly', () => {
   assert.equal(formatRupiah(118500), 'Rp 118.500');
@@ -27,6 +39,15 @@ test('normalizeCategory maps variations to the 5 canonical SnapKos categories', 
   assert.equal(normalizeCategory('Makanan & Minuman'), 'Makanan & Minuman');
   assert.equal(normalizeCategory('Transportasi Ojek'), 'Transportasi');
   assert.equal(normalizeCategory('Hiburan'), 'Lainnya');
+});
+
+test('fresh wallet with zero income and zero expense starts cleanly at Rp 0 without warning', () => {
+  const emptyWallet = computeWalletStats([], []);
+  assert.equal(emptyWallet.totalIncome, 0);
+  assert.equal(emptyWallet.totalExpense, 0);
+  assert.equal(emptyWallet.currentBalance, 0);
+  assert.equal(emptyWallet.isLowBalance, false);
+  assert.equal(emptyWallet.isNegativeOrEmpty, false);
 });
 
 test('recalculateRecordTotals sums total, impulsive, and monthly savings', () => {
@@ -164,12 +185,20 @@ test('sanitizeAiAnalysisResponse derives missing unit/total prices and caps tips
   });
 
   assert.equal(sanitized.items[0].totalPrice, 10500);
+  assert.equal('impulsiveReason' in sanitized.items[0], false);
   assert.equal(sanitized.items[1].unitPrice, 12000);
   assert.equal(sanitized.items[1].category, 'Jajan/Kopi');
   assert.equal(sanitized.totalExpense, 34500);
   assert.equal(sanitized.impulsiveTotal, 24000);
   assert.equal(sanitized.tips.length, 3);
   assert.equal(sanitized.potentialMonthlySavings, 175000);
+
+  const strippedItem = sanitizeExpenseItemForFirestore({
+    ...sanitized.items[1],
+    isImpulsive: false,
+    impulsiveReason: undefined,
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(strippedItem, 'impulsiveReason'), false);
 });
 
 test('aggregateHistorySummary aggregates across multiple records', () => {
@@ -303,37 +332,149 @@ test('buildMutationLedger merges incomes and expenses sorted newest-first', () =
   assert.equal(ledger[1].categoryLabel, 'Uang Masuk');
 });
 
-test('buildFinancialChatContext exposes current balance and impulsive items for AI advisor', () => {
-  const incomes: IncomeEntry[] = [
-    { id: 'inc-1', description: 'Kiriman', amount: 1500000, createdAt: '2026-12-01T08:00:00Z' },
-  ];
-  const records: AnalysisRecord[] = [
+test('priority deadline status, sorting, and chat context include upcoming bills', () => {
+  const today = '2026-12-12';
+  const priorities: PriorityExpense[] = [
     {
-      id: 'r1',
-      title: 'Jajan Sore',
-      createdAt: '2026-12-11T14:00:00Z',
-      sourceType: 'text_note',
-      summaryMessage: 'OK',
-      items: [
-        {
-          id: 'i1',
-          name: 'Boba Kekinian',
-          quantity: 1,
-          unitPrice: 28000,
-          totalPrice: 28000,
-          category: 'Jajan/Kopi',
-          isImpulsive: true,
-        },
-      ],
-      tips: [],
-      totalExpense: 28000,
-      impulsiveTotal: 28000,
-      potentialMonthlySavings: 100000,
+      id: 'p-paid',
+      title: 'WiFi Kos',
+      amount: 120000,
+      dueDate: '2026-12-10',
+      reminderDaysBefore: 3,
+      category: 'Lainnya',
+      isPaid: true,
+      createdAt: '2026-12-01T00:00:00Z',
+    },
+    {
+      id: 'p-later',
+      title: 'Token Listrik',
+      amount: 100000,
+      dueDate: '2026-12-25',
+      reminderDaysBefore: 3,
+      category: 'Kebutuhan Pokok',
+      isPaid: false,
+      createdAt: '2026-12-01T00:00:00Z',
+    },
+    {
+      id: 'p-urgent',
+      title: 'Sewa Kos Desember',
+      amount: 950000,
+      dueDate: '2026-12-14',
+      reminderDaysBefore: 3,
+      category: 'Kebutuhan Pokok',
+      isPaid: false,
+      createdAt: '2026-12-01T00:00:00Z',
+    },
+    {
+      id: 'p-overdue',
+      title: 'Iuran Sampah',
+      amount: 30000,
+      dueDate: '2026-12-11',
+      reminderDaysBefore: 2,
+      category: 'Lainnya',
+      isPaid: false,
+      createdAt: '2026-12-01T00:00:00Z',
     },
   ];
 
-  const ctx = buildFinancialChatContext(incomes, records);
-  assert.equal(ctx.currentBalance, 1472000);
-  assert.equal(ctx.recentImpulsiveItems.length, 1);
-  assert.equal(ctx.recentImpulsiveItems[0].name, 'Boba Kekinian');
+  assert.equal(getPriorityDeadlineInfo('2026-12-11', 2, false, today).status, 'overdue');
+  assert.equal(getPriorityDeadlineInfo('2026-12-12', 2, false, today).status, 'today');
+  assert.equal(getPriorityDeadlineInfo('2026-12-14', 3, false, today).status, 'urgent');
+  assert.equal(getPriorityDeadlineInfo('2026-12-25', 3, false, today).status, 'upcoming');
+  assert.equal(getPriorityDeadlineInfo('2026-12-10', 3, true, today).status, 'paid');
+
+  const sorted = sortPriorityExpenses(priorities, today);
+  assert.deepEqual(
+    sorted.map((p) => p.id),
+    ['p-overdue', 'p-urgent', 'p-later', 'p-paid']
+  );
+
+  const ctx = buildFinancialChatContext([], [], priorities, today);
+  assert.equal(ctx.upcomingPriorities.length, 3);
+  assert.equal(ctx.upcomingPriorities[0].title, 'Iuran Sampah');
+  assert.equal(ctx.upcomingPriorities[1].statusLabel, 'H-2');
+});
+
+test('generatePriorityIcsContent creates valid VCALENDAR reminder and securityHelpers enforces claims', () => {
+  const ics = generatePriorityIcsContent({
+    id: 'p1',
+    title: 'Bayar Kos',
+    amount: 900000,
+    dueDate: '2026-12-15',
+    reminderDaysBefore: 3,
+    category: 'Kebutuhan Pokok',
+    isPaid: false,
+    createdAt: '2026-12-10T00:00:00Z',
+  });
+  assert.ok(ics.includes('BEGIN:VCALENDAR'));
+  assert.ok(ics.includes('DTSTART;VALUE=DATE:20261215'));
+  assert.ok(ics.includes('DTEND;VALUE=DATE:20261216'));
+  assert.ok(ics.includes('TRIGGER:-P3D'));
+
+  const templateUrl = buildGoogleCalendarTemplateUrl({
+    id: 'p1',
+    title: 'Bayar Kos',
+    amount: 900000,
+    dueDate: '2026-12-15',
+    reminderDaysBefore: 3,
+    category: 'Kebutuhan Pokok',
+    isPaid: false,
+    createdAt: '2026-12-10T00:00:00Z',
+  });
+  assert.ok(templateUrl.startsWith('https://calendar.google.com/calendar/render?'));
+  assert.ok(templateUrl.includes('action=TEMPLATE'));
+  assert.ok(templateUrl.includes('dates=20261215%2F20261216'));
+
+  const now = 1800000000;
+  const validClaims = validateFirebaseTokenClaims(
+    {
+      aud: 'gdp-event-nk5q2t',
+      iss: 'https://securetoken.google.com/gdp-event-nk5q2t',
+      sub: 'uid_abc_123',
+      exp: now + 300,
+      iat: now - 10,
+      email: 'anak.kos@example.com',
+      email_verified: true,
+    },
+    'gdp-event-nk5q2t',
+    now
+  );
+  assert.equal(validClaims?.uid, 'uid_abc_123');
+
+  // Unverified email, wrong project, or expired token must fail
+  assert.equal(
+    validateFirebaseTokenClaims(
+      {
+        aud: 'gdp-event-nk5q2t',
+        iss: 'https://securetoken.google.com/gdp-event-nk5q2t',
+        sub: 'uid_abc_123',
+        exp: now + 300,
+        iat: now - 10,
+        email_verified: false,
+      },
+      'gdp-event-nk5q2t',
+      now
+    ),
+    null
+  );
+  assert.equal(
+    validateFirebaseTokenClaims(
+      {
+        aud: 'other-project',
+        iss: 'https://securetoken.google.com/gdp-event-nk5q2t',
+        sub: 'uid_abc_123',
+        exp: now + 300,
+        iat: now - 10,
+        email_verified: true,
+      },
+      'gdp-event-nk5q2t',
+      now
+    ),
+    null
+  );
+
+  assert.equal(isAllowedMimeType('image/jpeg'), true);
+  assert.equal(isAllowedMimeType('image/svg+xml'), false);
+  assert.equal(isSafeHttpsUrl('https://calendar.google.com/event?eid=123'), true);
+  assert.equal(isSafeHttpsUrl('javascript:alert(1)'), false);
 });

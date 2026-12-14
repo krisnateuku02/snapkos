@@ -46,7 +46,7 @@ export function HistoryView({
             Riwayat Analisis Pengeluaran
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Semua struk dan catatan harianmu tersimpan otomatis di browser ini.
+            Semua struk dan catatan harianmu tersimpan aman dan terpisah di akun Google-mu.
           </p>
         </div>
 

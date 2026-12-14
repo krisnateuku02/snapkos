@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { ArrowDownLeft, ArrowUpRight, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ArrowDownLeft, ArrowUpRight, Check, Pencil, Trash2, X } from 'lucide-react';
 import type { AnalysisRecord, MutationEntry } from '../types/expense';
 import { aggregateHistorySummary, formatRupiah } from '../utils/expenseMath';
 
@@ -8,7 +8,8 @@ interface SummaryViewProps {
   mutations: MutationEntry[];
   onStartNew: () => void;
   onSelectRecord: (recordId: string) => void;
-  onDeleteIncome: (incomeId: string) => void;
+  onEditIncome: (incomeId: string, amount: number, description: string) => Promise<void> | void;
+  onDeleteIncome: (incomeId: string) => Promise<void> | void;
 }
 
 export function SummaryView({
@@ -16,9 +17,15 @@ export function SummaryView({
   mutations,
   onStartNew,
   onSelectRecord,
+  onEditIncome,
   onDeleteIncome,
 }: SummaryViewProps) {
   const summary = useMemo(() => aggregateHistorySummary(records), [records]);
+
+  const [editingIncomeId, setEditingIncomeId] = useState<string | null>(null);
+  const [editAmount, setEditAmount] = useState('');
+  const [editTitle, setEditTitle] = useState('');
+  const [editError, setEditError] = useState('');
 
   const topImpulsiveItems = useMemo(() => {
     return records
@@ -28,21 +35,50 @@ export function SummaryView({
       .slice(0, 6);
   }, [records]);
 
+  const startEdit = (mut: MutationEntry) => {
+    setEditingIncomeId(mut.id);
+    setEditAmount(String(mut.amount));
+    setEditTitle(mut.title);
+    setEditError('');
+  };
+
+  const saveEdit = async (incomeId: string) => {
+    const parsedAmount = Number(editAmount.replace(/[^\d]/g, ''));
+    const trimmedTitle = editTitle.trim();
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 1000000000) {
+      setEditError('Nominal uang masuk harus lebih dari Rp 0.');
+      return;
+    }
+    if (!trimmedTitle || trimmedTitle.length > 120) {
+      setEditError('Keterangan tidak boleh kosong (maks 120 karakter).');
+      return;
+    }
+    await onEditIncome(incomeId, Math.round(parsedAmount), trimmedTitle);
+    setEditingIncomeId(null);
+    setEditError('');
+  };
+
   return (
     <div className="space-y-6">
       <section
         id="mutation-ledger-section"
         aria-labelledby="mutations-heading"
-        className="bg-white border border-[#EFE2DD] rounded-2xl p-6 shadow-sm space-y-4"
+        className="bg-white border border-[#EFE2DD] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4"
       >
         <div>
           <h2 id="mutations-heading" className="text-lg font-bold text-[#111216]">
             Rekap Mutasi (Uang Masuk &amp; Pengeluaran)
           </h2>
           <p className="mt-0.5 text-xs sm:text-sm text-slate-600">
-            Setiap uang masuk menambah saldo, dan setiap analisis struk atau catatan otomatis memotong saldo dompetmu.
+            Setiap uang masuk menambah saldo (bisa diedit kapan saja kalau salah input), dan setiap analisis struk atau catatan memotong saldo dompetmu.
           </p>
         </div>
+
+        {editError && (
+          <p role="alert" className="text-xs font-medium text-rose-700">
+            {editError}
+          </p>
+        )}
 
         {mutations.length === 0 ? (
           <p className="text-sm text-slate-600 py-4">
@@ -70,20 +106,33 @@ export function SummaryView({
                     year: 'numeric',
                   });
                   const isIncome = mut.type === 'income';
+                  const isEditing = isIncome && editingIncomeId === mut.id;
+
                   return (
                     <tr key={mut.id} className="hover:bg-[#FFF9F7] transition-colors">
                       <td className="py-2.5 px-3 text-xs text-slate-500 whitespace-nowrap font-mono-tabular">
                         {dateStr}
                       </td>
                       <td className="py-2.5 px-3 font-medium text-[#111216]">
-                        <div className="inline-flex items-center gap-2">
-                          {isIncome ? (
-                            <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <ArrowUpRight className="w-3.5 h-3.5 text-[#D96B84] shrink-0" aria-hidden="true" />
-                          )}
-                          <span>{mut.title}</span>
-                        </div>
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            maxLength={120}
+                            value={editTitle}
+                            onChange={(e) => setEditTitle(e.target.value)}
+                            aria-label="Edit keterangan uang masuk"
+                            className="w-full min-w-[160px] rounded-lg border border-[#E5D7D2] bg-white px-2.5 py-1 text-sm"
+                          />
+                        ) : (
+                          <div className="inline-flex items-center gap-2">
+                            {isIncome ? (
+                              <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <ArrowUpRight className="w-3.5 h-3.5 text-[#D96B84] shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{mut.title}</span>
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-xs text-slate-600 whitespace-nowrap">
                         {mut.categoryLabel}
@@ -93,18 +142,65 @@ export function SummaryView({
                           isIncome ? 'text-emerald-700' : 'text-[#111216]'
                         }`}
                       >
-                        {isIncome ? `+${formatRupiah(mut.amount)}` : `-${formatRupiah(mut.amount)}`}
+                        {isEditing ? (
+                          <input
+                            type="number"
+                            min={1}
+                            value={editAmount}
+                            onChange={(e) => setEditAmount(e.target.value)}
+                            aria-label="Edit nominal uang masuk"
+                            className="w-28 rounded-lg border border-[#E5D7D2] bg-white px-2 py-1 text-right text-sm font-mono-tabular text-[#111216]"
+                          />
+                        ) : isIncome ? (
+                          `+${formatRupiah(mut.amount)}`
+                        ) : (
+                          `-${formatRupiah(mut.amount)}`
+                        )}
                       </td>
                       <td className="py-2.5 px-2 text-right whitespace-nowrap">
                         {isIncome ? (
-                          <button
-                            type="button"
-                            onClick={() => onDeleteIncome(mut.id)}
-                            aria-label={`Hapus pemasukan '${mut.title}'`}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
+                          isEditing ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void saveEdit(mut.id)}
+                                aria-label="Simpan perubahan uang masuk"
+                                className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded"
+                              >
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingIncomeId(null);
+                                  setEditError('');
+                                }}
+                                aria-label="Batal edit uang masuk"
+                                className="p-1.5 text-slate-500 hover:bg-slate-100 rounded"
+                              >
+                                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => startEdit(mut)}
+                                aria-label={`Edit pemasukan '${mut.title}'`}
+                                className="p-1.5 text-slate-400 hover:text-[#7C4DFF] rounded transition-colors"
+                              >
+                                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void onDeleteIncome(mut.id)}
+                                aria-label={`Hapus pemasukan '${mut.title}'`}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 rounded transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          )
                         ) : (
                           mut.sourceRecordId && (
                             <button

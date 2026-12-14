@@ -1,0 +1,230 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerPath(userId) {
+      return isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function isValidCategory(cat) {
+      return cat in ['Makanan & Minuman', 'Kebutuhan Pokok', 'Jajan/Kopi', 'Transportasi', 'Lainnya'];
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidIncomeEntry(data, incomeId, userId) {
+      return data.keys().hasAll(['id', 'ownerId', 'description', 'amount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'description', 'amount', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == incomeId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 120
+        && data.amount is int
+        && data.amount > 0
+        && data.amount <= 1000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnalysisRecord(data, recordId, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'sourceType', 'summaryMessage',
+          'items', 'tips', 'totalExpense', 'impulsiveTotal',
+          'potentialMonthlySavings', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'sourceType', 'merchantName', 'noteText',
+          'summaryMessage', 'items', 'tips', 'totalExpense', 'impulsiveTotal',
+          'potentialMonthlySavings', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == recordId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.sourceType in ['receipt_image', 'text_note', 'combined']
+        && (!('merchantName' in data) || (data.merchantName is string && data.merchantName.size() <= 100))
+        && (!('noteText' in data) || (data.noteText is string && data.noteText.size() <= 4000))
+        && data.summaryMessage is string
+        && data.summaryMessage.size() >= 1
+        && data.summaryMessage.size() <= 600
+        && data.items is list
+        && data.items.size() <= 100
+        && (data.items.size() == 0 || data.items[0] is map)
+        && data.tips is list
+        && data.tips.size() <= 3
+        && (data.tips.size() == 0 || data.tips[0] is map)
+        && data.totalExpense is int
+        && data.totalExpense >= 0
+        && data.impulsiveTotal is int
+        && data.impulsiveTotal >= 0
+        && data.potentialMonthlySavings is int
+        && data.potentialMonthlySavings >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPriorityExpense(data, priorityId, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'amount', 'dueDate',
+          'reminderDaysBefore', 'category', 'isPaid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'amount', 'dueDate',
+          'reminderDaysBefore', 'category', 'notes', 'isPaid',
+          'calendarEventId', 'calendarHtmlLink', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == priorityId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.amount is int
+        && data.amount > 0
+        && data.amount <= 1000000000
+        && data.dueDate is string
+        && data.dueDate.size() == 10
+        && data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.reminderDaysBefore is int
+        && data.reminderDaysBefore >= 0
+        && data.reminderDaysBefore <= 30
+        && isValidCategory(data.category)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.isPaid is bool
+        && (!('calendarEventId' in data) || (data.calendarEventId is string && data.calendarEventId.size() <= 200))
+        && (!('calendarHtmlLink' in data) || (data.calendarHtmlLink is string && data.calendarHtmlLink.size() <= 500 && data.calendarHtmlLink.matches('^https://[^\\s]+$')))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, messageId, userId) {
+      return data.keys().hasAll(['id', 'ownerId', 'role', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'role', 'text', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == messageId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.role in ['user', 'model']
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 6000
+        && data.createdAt is timestamp;
+    }
+
+    // 4. Per-User Isolated Subcollections
+    match /users/{userId}/incomes/{incomeId} {
+      allow get: if isOwnerPath(userId) && isValidId(incomeId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwnerPath(userId);
+      allow create: if isOwnerPath(userId)
+        && isValidId(incomeId)
+        && isValidIncomeEntry(incoming(), incomeId, userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwnerPath(userId)
+        && isValidId(incomeId)
+        && isValidIncomeEntry(incoming(), incomeId, userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'amount', 'updatedAt']);
+      allow delete: if isOwnerPath(userId) && isValidId(incomeId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/records/{recordId} {
+      allow get: if isOwnerPath(userId) && isValidId(recordId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwnerPath(userId);
+      allow create: if isOwnerPath(userId)
+        && isValidId(recordId)
+        && isValidAnalysisRecord(incoming(), recordId, userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwnerPath(userId)
+        && isValidId(recordId)
+        && isValidAnalysisRecord(incoming(), recordId, userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'items', 'totalExpense', 'impulsiveTotal', 'potentialMonthlySavings', 'updatedAt'
+        ]);
+      allow delete: if isOwnerPath(userId) && isValidId(recordId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/priorities/{priorityId} {
+      allow get: if isOwnerPath(userId) && isValidId(priorityId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwnerPath(userId);
+      allow create: if isOwnerPath(userId)
+        && isValidId(priorityId)
+        && isValidPriorityExpense(incoming(), priorityId, userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwnerPath(userId)
+        && isValidId(priorityId)
+        && isValidPriorityExpense(incoming(), priorityId, userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Edit details
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'amount', 'dueDate', 'reminderDaysBefore', 'category', 'notes', 'updatedAt'
+          ]) ||
+          // Action: Toggle paid status
+          incoming().diff(existing()).affectedKeys().hasOnly(['isPaid', 'updatedAt']) ||
+          // Action: Sync or unlink Google Calendar event
+          incoming().diff(existing()).affectedKeys().hasOnly(['calendarEventId', 'calendarHtmlLink', 'updatedAt'])
+        );
+      allow delete: if isOwnerPath(userId) && isValidId(priorityId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/chats/{messageId} {
+      allow get: if isOwnerPath(userId) && isValidId(messageId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwnerPath(userId);
+      allow create: if isOwnerPath(userId)
+        && isValidId(messageId)
+        && isValidChatMessage(incoming(), messageId, userId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isOwnerPath(userId) && isValidId(messageId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

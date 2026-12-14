@@ -6,6 +6,8 @@ import type {
   FinancialChatContext,
   IncomeEntry,
   MutationEntry,
+  PriorityDeadlineInfo,
+  PriorityExpense,
   SavingTip,
   WalletStats,
 } from '../types/expense.ts';
@@ -180,7 +182,10 @@ export function computeWalletStats(
   const currentBalance = totalIncome - totalExpense;
   const balancePercentOfIncome =
     totalIncome > 0 ? Math.round((currentBalance / totalIncome) * 100) : 0;
-  const isNegativeOrEmpty = currentBalance <= 0;
+
+  // Fresh Rp 0 accounts (no income and no expense yet) should not show a red low/empty balance warning
+  const isNegativeOrEmpty =
+    (totalIncome === 0 && totalExpense > 0) || (totalIncome > 0 && currentBalance <= 0);
   const isLowBalance =
     (totalIncome > 0 && currentBalance < totalIncome * 0.2) ||
     (totalIncome === 0 && totalExpense > 0);
@@ -230,9 +235,118 @@ export function buildMutationLedger(
   );
 }
 
+export function getLocalDateString(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function parseUtcDayNumber(dateStr: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utcMs = Date.UTC(year, month - 1, day);
+  const check = new Date(utcMs);
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return Math.floor(utcMs / 86400000);
+}
+
+export function addDaysToDateString(dateStr: string, days: number): string {
+  const dayNum = parseUtcDayNumber(dateStr);
+  if (dayNum === null) return dateStr;
+  const target = new Date((dayNum + days) * 86400000);
+  const y = target.getUTCFullYear();
+  const m = String(target.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(target.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getPriorityDeadlineInfo(
+  dueDate: string,
+  reminderDaysBefore: number,
+  isPaid: boolean,
+  todayDateStr: string = getLocalDateString()
+): PriorityDeadlineInfo {
+  const dueDay = parseUtcDayNumber(dueDate);
+  const todayDay = parseUtcDayNumber(todayDateStr);
+  const daysLeft = dueDay !== null && todayDay !== null ? dueDay - todayDay : 0;
+
+  if (isPaid) {
+    return {
+      daysLeft,
+      status: 'paid',
+      badgeLabel: 'Lunas',
+      shouldNotify: false,
+    };
+  }
+
+  if (daysLeft < 0) {
+    return {
+      daysLeft,
+      status: 'overdue',
+      badgeLabel: `Terlewat ${Math.abs(daysLeft)} hari`,
+      shouldNotify: true,
+    };
+  }
+
+  if (daysLeft === 0) {
+    return {
+      daysLeft: 0,
+      status: 'today',
+      badgeLabel: 'Hari Ini',
+      shouldNotify: true,
+    };
+  }
+
+  const safeReminderDays = Math.min(30, Math.max(0, Math.round(reminderDaysBefore)));
+  if (daysLeft <= safeReminderDays) {
+    return {
+      daysLeft,
+      status: 'urgent',
+      badgeLabel: `H-${daysLeft}`,
+      shouldNotify: true,
+    };
+  }
+
+  return {
+    daysLeft,
+    status: 'upcoming',
+    badgeLabel: `H-${daysLeft}`,
+    shouldNotify: false,
+  };
+}
+
+export function sortPriorityExpenses(
+  list: PriorityExpense[],
+  todayDateStr: string = getLocalDateString()
+): PriorityExpense[] {
+  return [...list].sort((a, b) => {
+    if (a.isPaid !== b.isPaid) {
+      return a.isPaid ? 1 : -1;
+    }
+    const infoA = getPriorityDeadlineInfo(a.dueDate, a.reminderDaysBefore, a.isPaid, todayDateStr);
+    const infoB = getPriorityDeadlineInfo(b.dueDate, b.reminderDaysBefore, b.isPaid, todayDateStr);
+    if (infoA.daysLeft !== infoB.daysLeft) {
+      return infoA.daysLeft - infoB.daysLeft;
+    }
+    return b.amount - a.amount;
+  });
+}
+
 export function buildFinancialChatContext(
   incomes: IncomeEntry[],
-  records: AnalysisRecord[]
+  records: AnalysisRecord[],
+  priorities: PriorityExpense[] = [],
+  todayDateStr: string = getLocalDateString()
 ): FinancialChatContext {
   const wallet = computeWalletStats(incomes, records);
   const summary = aggregateHistorySummary(records);
@@ -254,6 +368,22 @@ export function buildFinancialChatContext(
       percentage: row.percentage,
     }));
 
+  const upcomingPriorities = sortPriorityExpenses(
+    priorities.filter((p) => !p.isPaid),
+    todayDateStr
+  )
+    .slice(0, 6)
+    .map((p) => {
+      const info = getPriorityDeadlineInfo(p.dueDate, p.reminderDaysBefore, p.isPaid, todayDateStr);
+      return {
+        title: p.title,
+        amount: toPositiveNumber(p.amount, 0),
+        dueDate: p.dueDate,
+        daysLeft: info.daysLeft,
+        statusLabel: info.badgeLabel,
+      };
+    });
+
   return {
     currentBalance: wallet.currentBalance,
     totalIncome: wallet.totalIncome,
@@ -262,6 +392,7 @@ export function buildFinancialChatContext(
     isLowBalance: wallet.isLowBalance,
     recentImpulsiveItems,
     categoryTotals,
+    upcomingPriorities,
     recordCount: records.length,
   };
 }
@@ -277,9 +408,25 @@ export interface SanitizedAiPayload {
   potentialMonthlySavings: number;
 }
 
+export function sanitizeExpenseItemForFirestore(item: ExpenseItem): ExpenseItem {
+  const clean: ExpenseItem = {
+    id: item.id,
+    name: item.name,
+    quantity: Math.max(1, toPositiveNumber(item.quantity, 1)),
+    unitPrice: toPositiveNumber(item.unitPrice, 0),
+    totalPrice: toPositiveNumber(item.totalPrice, 0),
+    category: normalizeCategory(item.category),
+    isImpulsive: Boolean(item.isImpulsive),
+  };
+  if (typeof item.impulsiveReason === 'string' && item.impulsiveReason.trim().length > 0) {
+    clean.impulsiveReason = item.impulsiveReason.trim().slice(0, 240);
+  }
+  return clean;
+}
+
 export function sanitizeAiAnalysisResponse(raw: unknown): SanitizedAiPayload {
   const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  const rawItems = Array.isArray(obj.items) ? obj.items.slice(0, 100) : [];
   const rawTips = Array.isArray(obj.tips) ? obj.tips : [];
 
   const items: ExpenseItem[] = rawItems.map((entry, idx) => {
@@ -296,10 +443,10 @@ export function sanitizeAiAnalysisResponse(raw: unknown): SanitizedAiPayload {
 
     const name =
       typeof row.name === 'string' && row.name.trim().length > 0
-        ? row.name.trim()
+        ? row.name.trim().slice(0, 120)
         : `Item ${idx + 1}`;
 
-    return {
+    const cleanItem: ExpenseItem = {
       id: `item-${idx + 1}-${Date.now()}`,
       name,
       quantity,
@@ -307,11 +454,11 @@ export function sanitizeAiAnalysisResponse(raw: unknown): SanitizedAiPayload {
       totalPrice,
       category: normalizeCategory(row.category),
       isImpulsive: Boolean(row.isImpulsive),
-      impulsiveReason:
-        typeof row.impulsiveReason === 'string' && row.impulsiveReason.trim().length > 0
-          ? row.impulsiveReason.trim()
-          : undefined,
     };
+    if (typeof row.impulsiveReason === 'string' && row.impulsiveReason.trim().length > 0) {
+      cleanItem.impulsiveReason = row.impulsiveReason.trim().slice(0, 240);
+    }
+    return cleanItem;
   });
 
   const tips: SavingTip[] = rawTips.slice(0, 3).map((entry, idx) => {
@@ -320,11 +467,11 @@ export function sanitizeAiAnalysisResponse(raw: unknown): SanitizedAiPayload {
       id: `tip-${idx + 1}-${Date.now()}`,
       title:
         typeof tip.title === 'string' && tip.title.trim().length > 0
-          ? tip.title.trim()
+          ? tip.title.trim().slice(0, 120)
           : `Saran Hemat ${idx + 1}`,
       description:
         typeof tip.description === 'string' && tip.description.trim().length > 0
-          ? tip.description.trim()
+          ? tip.description.trim().slice(0, 300)
           : 'Pertimbangkan alternatif yang lebih ekonomis untuk kebutuhan harianmu.',
       estimatedMonthlySavings: toPositiveNumber(tip.estimatedMonthlySavings, 0),
       targetCategory: normalizeCategory(tip.targetCategory),
@@ -334,24 +481,23 @@ export function sanitizeAiAnalysisResponse(raw: unknown): SanitizedAiPayload {
   const totals = recalculateRecordTotals(items, tips);
   const merchantName =
     typeof obj.merchantName === 'string' && obj.merchantName.trim().length > 0
-      ? obj.merchantName.trim()
+      ? obj.merchantName.trim().slice(0, 100)
       : undefined;
 
   const title =
     typeof obj.title === 'string' && obj.title.trim().length > 0
-      ? obj.title.trim()
+      ? obj.title.trim().slice(0, 120)
       : merchantName
-        ? `Belanja ${merchantName}`
+        ? `Belanja ${merchantName}`.slice(0, 120)
         : 'Catatan Pengeluaran Harian';
 
   const summaryMessage =
     typeof obj.summaryMessage === 'string' && obj.summaryMessage.trim().length > 0
-      ? obj.summaryMessage.trim()
+      ? obj.summaryMessage.trim().slice(0, 600)
       : 'Analisis pengeluaran selesai. Cek rincian item dan peluang hematmu di bawah.';
 
-  return {
+  const payload: SanitizedAiPayload = {
     title,
-    merchantName,
     summaryMessage,
     items,
     tips,
@@ -359,4 +505,8 @@ export function sanitizeAiAnalysisResponse(raw: unknown): SanitizedAiPayload {
     impulsiveTotal: totals.impulsiveTotal,
     potentialMonthlySavings: totals.potentialMonthlySavings,
   };
+  if (merchantName) {
+    payload.merchantName = merchantName;
+  }
+  return payload;
 }

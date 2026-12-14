@@ -3,58 +3,107 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  BellRing,
+  Check,
   ListOrdered,
-  Sparkles,
+  Pencil,
+  Trash2,
   Wallet,
+  X,
 } from 'lucide-react';
-import type { WalletStats } from '../types/expense';
-import { DEMO_INCOME_AMOUNT } from '../data/demoData';
+import type { IncomeEntry, WalletStats } from '../types/expense';
 import { formatRupiah } from '../utils/expenseMath';
+
+export interface UrgentPriorityAlert {
+  id: string;
+  title: string;
+  amount: number;
+  badgeLabel: string;
+  isOverdue: boolean;
+}
 
 interface WalletBarProps {
   wallet: WalletStats;
+  incomes: IncomeEntry[];
+  urgentPriorities: UrgentPriorityAlert[];
   mutationCount: number;
-  onAddIncome: (amount: number, description: string) => void;
-  onAddDemoIncome: () => void;
+  onAddIncome: (amount: number, description: string) => Promise<void> | void;
+  onEditIncome: (incomeId: string, amount: number, description: string) => Promise<void> | void;
+  onDeleteIncome: (incomeId: string) => Promise<void> | void;
   onOpenMutations?: () => void;
+  onOpenPriorities?: () => void;
 }
 
 export function WalletBar({
   wallet,
+  incomes,
+  urgentPriorities,
   mutationCount,
   onAddIncome,
-  onAddDemoIncome,
+  onEditIncome,
+  onDeleteIncome,
   onOpenMutations,
+  onOpenPriorities,
 }: WalletBarProps) {
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isManageOpen, setIsManageOpen] = useState(false);
   const [amountInput, setAmountInput] = useState('');
   const [descriptionInput, setDescriptionInput] = useState('');
   const [formError, setFormError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editAmount, setEditAmount] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editError, setEditError] = useState('');
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const numericDigits = amountInput.replace(/[^\d]/g, '');
     const parsedAmount = Number(numericDigits);
     const trimmedDesc = descriptionInput.trim();
 
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setFormError('Masukkan nominal uang masuk yang valid (lebih dari Rp 0).');
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 1000000000) {
+      setFormError('Masukkan nominal uang masuk yang valid (Rp 1 – Rp 1.000.000.000).');
       return;
     }
-    if (!trimmedDesc) {
-      setFormError('Isi keterangan uang masuk dulu (misal Kiriman Bulanan).');
+    if (!trimmedDesc || trimmedDesc.length > 120) {
+      setFormError('Isi keterangan uang masuk dulu (1–120 karakter, misal Kiriman Bulanan).');
       return;
     }
 
-    onAddIncome(parsedAmount, trimmedDesc);
+    await onAddIncome(Math.round(parsedAmount), trimmedDesc);
     setAmountInput('');
     setDescriptionInput('');
     setFormError('');
     setIsFormOpen(false);
   };
 
+  const startEditingIncome = (inc: IncomeEntry) => {
+    setEditingId(inc.id);
+    setEditAmount(String(inc.amount));
+    setEditDesc(inc.description);
+    setEditError('');
+  };
+
+  const saveEditingIncome = async (incomeId: string) => {
+    const parsedAmount = Number(editAmount.replace(/[^\d]/g, ''));
+    const trimmedDesc = editDesc.trim();
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 1000000000) {
+      setEditError('Nominal harus valid (> Rp 0).');
+      return;
+    }
+    if (!trimmedDesc || trimmedDesc.length > 120) {
+      setEditError('Keterangan tidak boleh kosong (maks 120 karakter).');
+      return;
+    }
+    await onEditIncome(incomeId, Math.round(parsedAmount), trimmedDesc);
+    setEditingId(null);
+    setEditError('');
+  };
+
   const isCritical = wallet.isNegativeOrEmpty;
   const isWarning = wallet.isLowBalance && !isCritical;
+  const hasOverduePriority = urgentPriorities.some((p) => p.isOverdue);
 
   return (
     <section
@@ -145,6 +194,7 @@ export function WalletBar({
             type="button"
             onClick={() => {
               setIsFormOpen((prev) => !prev);
+              setIsManageOpen(false);
               setFormError('');
             }}
             aria-expanded={isFormOpen}
@@ -153,14 +203,21 @@ export function WalletBar({
             <span>+ Tambah Uang Masuk</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onAddDemoIncome}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#7C4DFF] bg-[#F5F0FF] hover:bg-[#EAE0FF] rounded-xl transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7C4DFF]"
-          >
-            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Isi Saldo Demo ({formatRupiah(DEMO_INCOME_AMOUNT)})</span>
-          </button>
+          {incomes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsManageOpen((prev) => !prev);
+                setIsFormOpen(false);
+                setEditingId(null);
+              }}
+              aria-expanded={isManageOpen}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#7C4DFF] bg-[#F5F0FF] hover:bg-[#EAE0FF] rounded-xl transition-colors whitespace-nowrap shrink-0"
+            >
+              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Edit Uang Masuk ({incomes.length})</span>
+            </button>
+          )}
 
           {onOpenMutations && (
             <button
@@ -174,6 +231,40 @@ export function WalletBar({
           )}
         </div>
       </div>
+
+      {urgentPriorities.length > 0 && (
+        <div
+          role="status"
+          className={`rounded-xl border px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs sm:text-sm ${
+            hasOverduePriority
+              ? 'border-rose-300 bg-rose-50 text-rose-900'
+              : 'border-amber-300 bg-amber-50 text-amber-900'
+          }`}
+        >
+          <div className="flex items-start sm:items-center gap-2.5">
+            <BellRing className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+            <span>
+              <strong>Pengingat Tagihan Prioritas:</strong>{' '}
+              {urgentPriorities
+                .slice(0, 2)
+                .map((p) => `${p.title} (${formatRupiah(p.amount)} · ${p.badgeLabel})`)
+                .join(', ')}
+              {urgentPriorities.length > 2
+                ? ` +${urgentPriorities.length - 2} lainnya`
+                : ''}
+            </span>
+          </div>
+          {onOpenPriorities && (
+            <button
+              type="button"
+              onClick={onOpenPriorities}
+              className="text-xs font-semibold underline shrink-0 self-start sm:self-auto"
+            >
+              Kelola Prioritas
+            </button>
+          )}
+        </div>
+      )}
 
       {wallet.isLowBalance && (
         <div
@@ -203,10 +294,128 @@ export function WalletBar({
         </div>
       )}
 
+      {isManageOpen && incomes.length > 0 && (
+        <div className="border-t border-slate-100 pt-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-slate-700">
+              Daftar Uang Masuk (Klik Edit jika ada salah input)
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setIsManageOpen(false);
+                setEditingId(null);
+              }}
+              className="text-xs text-slate-500 hover:text-slate-700"
+            >
+              Tutup
+            </button>
+          </div>
+
+          <div className="divide-y divide-slate-100 border border-[#EFE2DD] rounded-xl bg-[#FFF9F7]">
+            {incomes.map((inc) => {
+              const isEditing = editingId === inc.id;
+              return (
+                <div
+                  key={inc.id}
+                  className="p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
+                >
+                  {isEditing ? (
+                    <div className="w-full space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          value={editAmount}
+                          onChange={(e) => setEditAmount(e.target.value)}
+                          aria-label="Edit nominal uang masuk"
+                          className="sm:col-span-4 rounded-lg border border-[#E5D7D2] bg-white px-2.5 py-1.5 text-sm font-mono-tabular text-[#111216]"
+                        />
+                        <input
+                          type="text"
+                          maxLength={120}
+                          value={editDesc}
+                          onChange={(e) => setEditDesc(e.target.value)}
+                          aria-label="Edit keterangan uang masuk"
+                          className="sm:col-span-5 rounded-lg border border-[#E5D7D2] bg-white px-2.5 py-1.5 text-sm text-[#111216]"
+                        />
+                        <div className="sm:col-span-3 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void saveEditingIncome(inc.id)}
+                            className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#111216] rounded-lg"
+                          >
+                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Simpan</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingId(null);
+                              setEditError('');
+                            }}
+                            className="p-1.5 text-slate-500 hover:text-slate-700 bg-white border border-slate-200 rounded-lg"
+                            aria-label="Batal edit"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                      {editError && (
+                        <p role="alert" className="text-xs text-rose-700 font-medium">
+                          {editError}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-[#111216] truncate">
+                          {inc.description}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {new Date(inc.createdAt).toLocaleDateString('id-ID', {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-sm font-bold text-emerald-700 font-mono-tabular">
+                          +{formatRupiah(inc.amount)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => startEditingIncome(inc)}
+                          aria-label={`Edit pemasukan ${inc.description}`}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-[#7C4DFF] bg-white hover:bg-[#F5F0FF] border border-[#E5D7D2] rounded-lg"
+                        >
+                          <Pencil className="w-3 h-3" aria-hidden="true" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteIncome(inc.id)}
+                          aria-label={`Hapus pemasukan ${inc.description}`}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {isFormOpen && (
         <form
           noValidate
-          onSubmit={handleSubmit}
+          onSubmit={(e) => void handleSubmit(e)}
           className="border-t border-slate-100 pt-4 space-y-3"
         >
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
@@ -242,6 +451,7 @@ export function WalletBar({
               <input
                 id="income-desc-input"
                 type="text"
+                maxLength={120}
                 value={descriptionInput}
                 onChange={(e) => {
                   setDescriptionInput(e.target.value);

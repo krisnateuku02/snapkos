@@ -1,13 +1,131 @@
 import 'dotenv/config';
-import express from 'express';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import express, { type Request, type Response, type NextFunction } from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { formatRupiah, sanitizeAiAnalysisResponse } from './src/utils/expenseMath.ts';
+import {
+  decodeJwtSegment,
+  isAllowedMimeType,
+  validateFirebaseTokenClaims,
+  type VerifiedFirebaseClaims,
+} from './src/utils/securityHelpers.ts';
 import type { FinancialChatContext } from './src/types/expense.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const firebaseConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
+const firebaseAppletConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as {
+  projectId: string;
+};
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId;
+
+const GOOGLE_SECURETOKEN_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+
+let cachedCerts: { certs: Record<string, string>; expiresAtMs: number } | null = null;
+
+async function getGooglePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedCerts && cachedCerts.expiresAtMs > now) {
+    return cachedCerts.certs;
+  }
+
+  const response = await fetch(GOOGLE_SECURETOKEN_CERTS_URL);
+  if (!response.ok) {
+    throw new Error(`Failed to load Firebase public certificates (${response.status})`);
+  }
+
+  const cacheControl = response.headers.get('cache-control') ?? '';
+  const maxAgeMatch = /max-age=(\d+)/.exec(cacheControl);
+  const maxAgeSec = maxAgeMatch ? Number(maxAgeMatch[1]) : 3600;
+
+  const certs = (await response.json()) as Record<string, string>;
+  cachedCerts = {
+    certs,
+    expiresAtMs: now + Math.max(60, maxAgeSec) * 1000,
+  };
+  return certs;
+}
+
+async function verifyFirebaseIdToken(token: string): Promise<VerifiedFirebaseClaims | null> {
+  const segments = token.split('.');
+  if (segments.length !== 3) return null;
+  const [headerB64, payloadB64, signatureB64] = segments;
+
+  const header = decodeJwtSegment(headerB64);
+  const payload = decodeJwtSegment(payloadB64);
+  if (!header || !payload) return null;
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || header.kid.length === 0) {
+    return null;
+  }
+
+  let certs = await getGooglePublicCerts(false);
+  let pem = certs[header.kid];
+  if (!pem) {
+    certs = await getGooglePublicCerts(true);
+    pem = certs[header.kid];
+  }
+  if (!pem) return null;
+
+  const normalizedSig = signatureB64.replace(/-/g, '+').replace(/_/g, '/');
+  const sigPad = (4 - (normalizedSig.length % 4)) % 4;
+  const signatureBuffer = Buffer.from(normalizedSig + '='.repeat(sigPad), 'base64');
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+
+  if (!verifier.verify(pem, signatureBuffer)) {
+    return null;
+  }
+
+  return validateFirebaseTokenClaims(payload, FIREBASE_PROJECT_ID);
+}
+
+interface AuthenticatedRequest extends Request {
+  authUser?: VerifiedFirebaseClaims;
+}
+
+async function requireFirebaseAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({
+        error: 'Login dengan Google terlebih dahulu sebelum memakai fitur analisis & AI.',
+      });
+    }
+
+    const token = authHeader.slice('Bearer '.length).trim();
+    if (!token || token.length > 8192) {
+      return res.status(401).json({
+        error: 'Token sesi tidak valid. Silakan login ulang.',
+      });
+    }
+
+    const claims = await verifyFirebaseIdToken(token);
+    if (!claims) {
+      return res.status(401).json({
+        error: 'Sesi login tidak valid atau kedaluwarsa. Silakan login ulang dengan Google.',
+      });
+    }
+
+    req.authUser = claims;
+    return next();
+  } catch (err) {
+    console.error('[SnapKos Auth Verification Error]', err instanceof Error ? err.message : String(err));
+    return res.status(401).json({
+      error: 'Gagal memverifikasi sesi login. Coba login ulang dengan Google.',
+    });
+  }
+}
 
 const SNAPKOS_SYSTEM_INSTRUCTION = `Kamu adalah SnapKos, asisten manajemen keuangan harian yang cerdas, praktis, dan suportif bagi anak kos maupun masyarakat umum.
 Tugas utamamu adalah menganalisis gambar struk belanja atau catatan pengeluaran harian pengguna.
@@ -90,16 +208,23 @@ const analysisResponseSchema = {
 };
 
 function parseDataUrl(dataUrl: string): { mimeType: string; data: string } | null {
-  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl.trim());
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
   if (!match) return null;
-  return { mimeType: match[1], data: match[2] };
+  return { mimeType: match[1].toLowerCase(), data: match[2] };
 }
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '12mb' }));
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+  app.use(express.json({ limit: '10mb' }));
 
-  app.post('/api/analyze', async (req, res) => {
+  app.post('/api/analyze', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
@@ -115,6 +240,12 @@ async function startServer() {
       };
 
       const trimmedNote = typeof noteText === 'string' ? noteText.trim() : '';
+      if (trimmedNote.length > 4000) {
+        return res.status(400).json({
+          error: 'Catatan terlalu panjang (maksimal 4.000 karakter).',
+        });
+      }
+
       const parsedImage =
         typeof imageDataUrl === 'string' && imageDataUrl.trim().length > 0
           ? parseDataUrl(imageDataUrl)
@@ -130,6 +261,20 @@ async function startServer() {
         return res.status(400).json({
           error: 'Format gambar tidak valid. Gunakan foto JPG, PNG, atau WebP.',
         });
+      }
+
+      if (parsedImage) {
+        if (!isAllowedMimeType(parsedImage.mimeType)) {
+          return res.status(400).json({
+            error: 'Format gambar harus JPG, PNG, atau WebP.',
+          });
+        }
+        const decodedBytes = Buffer.from(parsedImage.data, 'base64').byteLength;
+        if (decodedBytes === 0 || decodedBytes > 6 * 1024 * 1024) {
+          return res.status(400).json({
+            error: 'Ukuran foto struk maksimal 6 MB.',
+          });
+        }
       }
 
       const parts: Array<
@@ -193,7 +338,6 @@ async function startServer() {
       };
 
       const response = await generateWithRetry();
-
       const rawText = (response.text ?? '').trim();
       if (!rawText) {
         return res.status(502).json({
@@ -224,16 +368,15 @@ async function startServer() {
         error instanceof Error ? error.message : 'Terjadi kesalahan saat menganalisis pengeluaran.';
       console.error('[SnapKos /api/analyze error]', rawMsg);
       const isBusy = rawMsg.includes('503') || rawMsg.includes('UNAVAILABLE');
-      const friendlyMessage = isBusy
-        ? 'Server AI sedang padat sementara. Tunggu beberapa detik lalu tekan Analisis Sekarang lagi.'
-        : `Gagal menganalisis pengeluaran: ${rawMsg}`;
       return res.status(isBusy ? 503 : 500).json({
-        error: friendlyMessage,
+        error: isBusy
+          ? 'Server AI sedang padat sementara. Tunggu beberapa detik lalu tekan Analisis Sekarang lagi.'
+          : 'Gagal menganalisis pengeluaran saat ini. Coba ulangi beberapa saat lagi.',
       });
     }
   });
 
-  app.post('/api/chat', async (req, res) => {
+  app.post('/api/chat', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
@@ -255,21 +398,45 @@ async function startServer() {
           error: 'Tulis pertanyaanmu dulu sebelum mengirim ke SnapKos.',
         });
       }
+      if (trimmedMessage.length > 2000) {
+        return res.status(400).json({
+          error: 'Pertanyaan terlalu panjang (maksimal 2.000 karakter).',
+        });
+      }
 
       const ctx = financialContext;
       const categorySummaryText =
         ctx && Array.isArray(ctx.categoryTotals) && ctx.categoryTotals.length > 0
           ? ctx.categoryTotals
-              .map((c) => `- ${c.category}: ${formatRupiah(c.amount)} (${c.percentage}%)`)
+              .slice(0, 6)
+              .map(
+                (c) =>
+                  `- ${String(c.category).slice(0, 40)}: ${formatRupiah(Number(c.amount) || 0)} (${Math.round(Number(c.percentage) || 0)}%)`
+              )
               .join('\n')
           : '- Belum ada pengeluaran per kategori.';
 
       const impulsiveSummaryText =
         ctx && Array.isArray(ctx.recentImpulsiveItems) && ctx.recentImpulsiveItems.length > 0
           ? ctx.recentImpulsiveItems
-              .map((i) => `- ${i.name} (${i.category}): ${formatRupiah(i.totalPrice)}`)
+              .slice(0, 6)
+              .map(
+                (i) =>
+                  `- ${String(i.name).slice(0, 80)} (${String(i.category).slice(0, 40)}): ${formatRupiah(Number(i.totalPrice) || 0)}`
+              )
               .join('\n')
-          : '- Tidak ada item impulsif tercatat saat ini.';
+          : '- Belum ada item jajan/impulsif tercatat nih.';
+
+      const prioritySummaryText =
+        ctx && Array.isArray(ctx.upcomingPriorities) && ctx.upcomingPriorities.length > 0
+          ? ctx.upcomingPriorities
+              .slice(0, 6)
+              .map(
+                (p) =>
+                  `- ${String(p.title).slice(0, 80)}: ${formatRupiah(Number(p.amount) || 0)} (jatuh tempo ${String(p.dueDate).slice(0, 10)}, status ${String(p.statusLabel).slice(0, 30)})`
+              )
+              .join('\n')
+          : '- Belum ada tagihan prioritas yang belum dibayar.';
 
       const nowDateId = new Date().toLocaleDateString('id-ID', {
         weekday: 'long',
@@ -278,26 +445,30 @@ async function startServer() {
         year: 'numeric',
       });
 
-      const chatSystemInstruction = `Kamu adalah SnapKos ("Tanya SnapKos"), penasihat keuangan harian anak kos yang ramah, solutif, jujur, dan praktis.
+      const chatSystemInstruction = `Kamu adalah SnapKos ("Tanya SnapKos"), partner curhat & bestie ngatur keuangan anak kos yang asyik, seru, suportif, jujur, dan melek realita dompet anak muda Indonesia masa kini.
 Tanggal hari ini: ${nowDateId}.
 
-Berikut adalah DATA KEUANGAN NYATA PENGGUNA SAAT INI yang wajib kamu jadikan acuan dalam setiap jawaban:
-- Saldo Dompet Saat Ini: ${formatRupiah(ctx?.currentBalance ?? 0)}
-- Total Uang Masuk: ${formatRupiah(ctx?.totalIncome ?? 0)}
-- Total Pengeluaran Tercatat: ${formatRupiah(ctx?.totalExpense ?? 0)} (${ctx?.recordCount ?? 0} catatan/struk)
-- Sisa Persentase Saldo vs Pemasukan: ${ctx?.balancePercentOfIncome ?? 0}%
-- Status Peringatan Saldo: ${ctx?.isLowBalance ? 'MENIPIS (< 20% dari pemasukan — perlu penghematan ketat!)' : 'Masih aman (>= 20% dari pemasukan)'}
+DATA DOMPET PENGGUNA SAAT INI (wajib dipakai sebagai patokan utama, jangan ngarang angka):
+- Saldo Dompet Saat Ini: ${formatRupiah(Number(ctx?.currentBalance) || 0)}
+- Total Uang Masuk: ${formatRupiah(Number(ctx?.totalIncome) || 0)}
+- Total Pengeluaran Tercatat: ${formatRupiah(Number(ctx?.totalExpense) || 0)} (${Math.max(0, Number(ctx?.recordCount) || 0)} struk/catatan)
+- Sisa Persentase Saldo vs Pemasukan: ${Math.round(Number(ctx?.balancePercentOfIncome) || 0)}%
+- Status Saldo: ${ctx?.isLowBalance ? 'MEPET (< 20% dari pemasukan — mode hemat ketat!)' : Number(ctx?.totalIncome) === 0 ? 'Masih kosong (Rp 0 — ajak catat uang masuk dulu)' : 'Masih aman (>= 20% dari pemasukan)'}
 
 Rincian Pengeluaran per Kategori:
 ${categorySummaryText}
 
-Item Boros / Impulsif Terakhir:
+Item Jajan / Impulsif Terakhir:
 ${impulsiveSummaryText}
 
-Aturan Menjawab:
-1. Selalu rujuk angka nyata milik pengguna di atas (misal sisa saldo, nominal harian, item boros spesifik). Jangan mengarang data yang tidak ada.
-2. Jika ditanya apakah uangnya cukup sampai akhir bulan, hitung estimasi bujet harian yang aman berdasarkan sisa saldo dibagi perkiraan sisa hari di bulan ini, lalu berikan saran konkret menu/kebiasaan anak kos (misal masak nasi sendiri + lauk warteg, stop kopi kafe, bawa air minum).
-3. Gunakan bahasa Indonesia yang santai, suportif, ringkas, dan langsung ke inti solusi (maksimal 3-4 paragraf pendek atau poin rapi dengan simbol •, tanpa format markdown seperti ** atau #).`;
+Tagihan Prioritas & Deadline Mendatang (belum lunas):
+${prioritySummaryText}
+
+Gaya Bicara & Aturan Menjawab:
+1. Ngobrol layaknya partner / bestie gen-z Indonesia yang akrab, santai, seru, dan suportif—pakai bahasa gaul Indonesia kekinian secara natural (misal "gue/lo" atau "aku/kamu" yang luwes, "boncos", "cuan", "fomo", "self-reward", "gaskeun", "sabi", "auto aman", "cek ombak", "mepet") tanpa terasa kaku atau lebay.
+2. Selalu sebutkan angka nyata dari data di atas: hitung jatah aman harian kalau ditanya cukup sampai akhir bulan, dan wajib ingatkan kalau ada Tagihan Prioritas yang mepet deadline agar uangnya diamankan dulu!
+3. Kalau saldo & pemasukan masih Rp 0, ajak dengan santai untuk isi "+ Tambah Uang Masuk" dan tambah tagihan prioritas seperti bayar kos atau token listrik biar kamu bisa hitungkan strateginya.
+4. Ringkas, gampang dibaca (maksimal 3-4 paragraf pendek atau poin pakai simbol •), JANGAN pakai format markdown seperti **, *, atau #.`;
 
       const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
       if (Array.isArray(history)) {
@@ -310,7 +481,7 @@ Aturan Menjawab:
           ) {
             contents.push({
               role: turn.role,
-              parts: [{ text: turn.text.trim() }],
+              parts: [{ text: turn.text.trim().slice(0, 2000) }],
             });
           }
         }
@@ -374,11 +545,10 @@ Aturan Menjawab:
         error instanceof Error ? error.message : 'Terjadi kesalahan saat memproses konsultasi.';
       console.error('[SnapKos /api/chat error]', rawMsg);
       const isBusy = rawMsg.includes('503') || rawMsg.includes('UNAVAILABLE');
-      const friendlyMessage = isBusy
-        ? 'Server AI sedang padat sementara. Tunggu beberapa detik lalu kirim pertanyaanmu lagi.'
-        : `Gagal menghubungi Konsultasi AI: ${rawMsg}`;
       return res.status(isBusy ? 503 : 500).json({
-        error: friendlyMessage,
+        error: isBusy
+          ? 'Server AI sedang padat sementara. Tunggu beberapa detik lalu kirim pertanyaanmu lagi.'
+          : 'Gagal menghubungi Konsultasi AI saat ini. Coba ulangi beberapa saat lagi.',
       });
     }
   });

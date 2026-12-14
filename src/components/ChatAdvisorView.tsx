@@ -71,7 +71,7 @@ export function ChatAdvisorView({
     e.preventDefault();
     const trimmed = inputText.trim();
     if (!trimmed) {
-      setLocalError('Tulis pertanyaanmu dulu sebelum mengirim, ya.');
+      setLocalError('Ketik dulu dong pertanyaannya biar SnapKos bisa bantu jawab.');
       return;
     }
     setLocalError('');
@@ -97,11 +97,11 @@ export function ChatAdvisorView({
               <Bot className="w-4 h-4 text-white" aria-hidden="true" />
             </span>
             <h1 id="chat-heading" className="text-lg sm:text-xl font-bold">
-              Tanya SnapKos — Konsultasi AI
+              Tanya SnapKos — Bestie Ngatur Duit Kos
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-slate-300">
-            Penasihat keuangan anak kos yang membaca langsung saldo, pemasukan, dan catatan pengeluaranmu.
+            Partner curhat keuangan yang santai tapi jujur — baca langsung saldo, jajan boros, sampai tagihan prioritasku yang mepet deadline.
           </p>
         </div>
 
@@ -143,9 +143,15 @@ export function ChatAdvisorView({
         </span>
         <span aria-hidden="true">·</span>
         <span>
-          Item Boros Terdeteksi:{' '}
-          <strong className="text-[#D96B84]">
-            {financialContext.recentImpulsiveItems.length}
+          Tagihan Prioritas:{' '}
+          <strong
+            className={
+              financialContext.upcomingPriorities.length > 0
+                ? 'text-amber-700'
+                : 'text-[#111216]'
+            }
+          >
+            {financialContext.upcomingPriorities.length}
           </strong>
         </span>
       </div>
@@ -159,10 +165,10 @@ export function ChatAdvisorView({
         {messages.length === 0 ? (
           <div className="py-8 text-center max-w-lg mx-auto space-y-2">
             <p className="text-sm font-semibold text-[#111216]">
-              Halo! Aku SnapKos, siap bantu atur keuangan kosmu.
+              Yo bestie! Aku SnapKos, partner ngatur duit kosmu.
             </p>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Pilih salah satu pertanyaan cepat di bawah atau ketik kondisimu sendiri. Aku akan menjawab langsung memakai angka saldo dan pengeluaranmu saat ini.
+              Mau cek jatah makan harian, curhat soal godaan jajan kopi, atau ngamanin duit buat bayar kos? Pilih pertanyaan cepat di bawah atau langsung ketik aja di kolom chat!
             </p>
           </div>
         ) : (
@@ -209,7 +215,7 @@ export function ChatAdvisorView({
             </span>
             <div className="rounded-2xl px-4 py-3 bg-[#FFF6F3] border border-[#EFE2DD] text-sm text-slate-600 inline-flex items-center gap-2">
               <Loader2 className="w-4 h-4 animate-spin text-[#7C4DFF]" aria-hidden="true" />
-              <span>SnapKos sedang menghitung saran terbaikmu...</span>
+              <span>Bentar ya, lagi ngitungin strategi dompetmu...</span>
             </div>
           </div>
         )}
@@ -265,13 +271,14 @@ export function ChatAdvisorView({
           <input
             id="chat-advisor-input"
             type="text"
+            maxLength={2000}
             value={inputText}
             disabled={isSending}
             onChange={(e) => {
               setInputText(e.target.value);
               if (localError) setLocalError('');
             }}
-            placeholder="Tanya soal sisa saldo, jatah makan harian, atau cara hemat..."
+            placeholder="Curhat soal sisa saldo, jatah jajan, atau tagihan kos..."
             className="flex-1 rounded-xl border border-[#E5D7D2] bg-white px-4 py-2.5 text-sm text-[#111216] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#7C4DFF]/20 focus:border-[#7C4DFF] disabled:bg-slate-50"
           />
           <button
