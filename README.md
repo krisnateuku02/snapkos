@@ -52,6 +52,10 @@ Sebelum membuka layanan untuk publik:
 
 ## Catatan batas rate limiter
 
-Server menerapkan batas 8 permintaan analisis dan 20 permintaan chat per 60 detik per UID terautentikasi pada setiap proses. Penyimpanan penghitung dibatasi maksimal 10.000 UID aktif per limiter dan entri kedaluwarsa dibersihkan berkala. Parser JSON juga membatasi payload umum hingga 128 KB; hanya endpoint analisis struk yang menerima hingga 9 MB untuk menampung gambar yang telah dibatasi maksimal 6 MB.
+Server menerapkan batas 8 permintaan analisis dan 20 permintaan chat per 60 detik per UID terautentikasi. Jika `UPSTASH_REDIS_REST_URL` dan `UPSTASH_REDIS_REST_TOKEN` tersedia, penghitung memakai Redis bersama dengan operasi atomik sehingga konsisten antar-instance. UID di-hash sebelum digunakan sebagai bagian key Redis.
 
-**Batas penting:** penghitung masih berada di memori proses. Nilainya ter-reset saat proses restart dan tidak dibagikan antar-instance. Karena itu, pembatasan ini belum menjadi kontrol biaya yang memadai untuk layanan publik multi-instance. Sebelum rilis publik, pasang shared rate-limit store (misalnya Redis/layanan setara), perlindungan lapisan jaringan/IP, pemantauan penggunaan, serta batas biaya dan kuota di penyedia AI. Jangan menganggap batas per proses sebagai perlindungan biaya produksi.
+Pada mode development lokal tanpa konfigurasi Redis, server memakai penghitung memori yang dibatasi maksimal 10.000 UID aktif per limiter. **Pada production, endpoint AI menolak permintaan dengan HTTP 503 jika shared Redis belum dikonfigurasi atau tidak tersedia**; server tidak diam-diam turun ke rate limiter lokal.
+
+Atur kedua variabel Upstash sebagai secret/environment variable pada layanan hosting. Jangan masukkan token ke repository, image, log, atau frontend. Parser JSON membatasi payload umum hingga 128 KB; hanya endpoint analisis struk yang menerima hingga 9 MB untuk menampung gambar yang dibatasi maksimal 6 MB.
+
+Rate limiter UID tidak menggantikan perlindungan jaringan/IP. Sebelum rilis publik, aktifkan pembatasan ingress/WAF di hosting, pemantauan penggunaan, serta batas biaya dan kuota di penyedia AI.
