@@ -38,8 +38,17 @@ jobs:
       - name: Run unit tests
         run: npm run test
 
-      - name: Validate Firestore rules with the emulator
-        run: npx --yes firebase-tools@latest emulators:exec --only firestore --project demo-snapkos "node -e \"console.log('Firestore emulator started and rules loaded')\""
+      - name: Set up Java for Firebase Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install temporary Firestore rules test dependency
+        run: npm install --no-save --package-lock=false @firebase/rules-unit-testing@5.0.0
+
+      - name: Run Firestore rules emulator tests
+        run: npx --yes firebase-tools@14.22.0 emulators:exec --only firestore --project demo-snapkos "npx tsx --test firestore.rules.emulator.test.ts"
 
       - name: Type-check
         run: npm run lint
